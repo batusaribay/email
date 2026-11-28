@@ -36,6 +36,10 @@ pub struct Cli {
     )]
     pub color: crate::theme::ColorMode,
 
+    /// Print formatted text without paging it
+    #[arg(long, global = true)]
+    pub no_pager: bool,
+
     #[command(subcommand)]
     pub command: Command,
 }

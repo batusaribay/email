@@ -1,3 +1,5 @@
+use std::io::{self, Write};
+
 use anyhow::Result;
 use serde::Serialize;
 
@@ -5,6 +7,7 @@ use crate::cli::OutputFormat;
 use crate::config::{Account, Config, Mailboxes};
 use crate::imap::TestResult;
 use crate::model::{Attachment, Folder, MessageSummary, ParsedMessage, SendResult};
+use crate::pager;
 use crate::theme::{Role, current};
 
 pub fn print_page(mailbox: &str, messages: &[MessageSummary], format: OutputFormat) -> Result<()> {
@@ -60,6 +63,7 @@ pub fn print_message(
     format: OutputFormat,
     html: bool,
     headers_only: bool,
+    no_pager: bool,
 ) -> Result<()> {
     match format {
         OutputFormat::Json => print_json(message),
@@ -78,74 +82,95 @@ pub fn print_message(
             Ok(())
         }
         OutputFormat::Table => {
-            print_message_text(message, html, headers_only);
-            Ok(())
+            let mut buffer = Vec::new();
+            write_message_text(&mut buffer, message, html, headers_only)?;
+            let text = String::from_utf8_lossy(&buffer);
+            if no_pager {
+                io::stdout().write_all(&buffer)?;
+                Ok(())
+            } else {
+                pager::page(&text, current().enabled())?;
+                Ok(())
+            }
         }
     }
 }
 
-fn print_message_text(message: &ParsedMessage, html: bool, headers_only: bool) {
+fn write_message_text(
+    out: &mut impl Write,
+    message: &ParsedMessage,
+    html: bool,
+    headers_only: bool,
+) -> io::Result<()> {
     let theme = current();
     if !message.from.is_empty() {
-        println!(
+        writeln!(
+            out,
             "{} {}",
             theme.paint(Role::Muted, "From:   "),
             cell(&message.from)
-        );
+        )?;
     }
     if !message.to.is_empty() {
-        println!(
+        writeln!(
+            out,
             "{} {}",
             theme.paint(Role::Muted, "To:     "),
             cell(&message.to)
-        );
+        )?;
     }
     if !message.cc.is_empty() {
-        println!(
+        writeln!(
+            out,
             "{} {}",
             theme.paint(Role::Muted, "Cc:     "),
             cell(&message.cc)
-        );
+        )?;
     }
     if !message.bcc.is_empty() {
-        println!(
+        writeln!(
+            out,
             "{} {}",
             theme.paint(Role::Muted, "Bcc:    "),
             cell(&message.bcc)
-        );
+        )?;
     }
     if !message.reply_to.is_empty() {
-        println!(
+        writeln!(
+            out,
             "{} {}",
             theme.paint(Role::Muted, "Reply-To:"),
             cell(&message.reply_to)
-        );
+        )?;
     }
-    println!(
+    writeln!(
+        out,
         "{} {}",
         theme.paint(Role::Muted, "Date:   "),
         cell(&message.date)
-    );
-    println!(
+    )?;
+    writeln!(
+        out,
         "{} {}",
         theme.paint(Role::Muted, "Subject:"),
         theme.paint(Role::Bold, &cell(&message.subject))
-    );
+    )?;
     if !message.attachments.is_empty() {
-        println!("{}", theme.paint(Role::Muted, "Attachments:"));
+        writeln!(out, "{}", theme.paint(Role::Muted, "Attachments:"))?;
         for attachment in &message.attachments {
-            println!(
+            writeln!(
+                out,
                 "  {}. {} ({}, {})",
                 attachment.index,
                 cell(&attachment.filename),
                 size(attachment.size),
                 cell(&attachment.mime_type)
-            );
+            )?;
         }
     }
-    println!();
+    writeln!(out)?;
     if headers_only {
-        return;
+        return Ok(());
     }
     let body = if html {
         message.body_html.as_deref().unwrap_or(&message.body_text)
@@ -154,13 +179,14 @@ fn print_message_text(message: &ParsedMessage, html: bool, headers_only: bool) {
     };
     let body = sanitize_text(body);
     if body.trim().is_empty() {
-        println!("{}", current().paint(Role::Muted, "(no body)"));
+        writeln!(out, "{}", current().paint(Role::Muted, "(no body)"))?;
     } else {
-        print!("{body}");
+        out.write_all(body.as_bytes())?;
         if !body.ends_with('\n') {
-            println!();
+            writeln!(out)?;
         }
     }
+    Ok(())
 }
 
 pub fn print_attachments(message: &ParsedMessage, format: OutputFormat) -> Result<()> {

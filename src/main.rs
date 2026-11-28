@@ -3,6 +3,7 @@ mod config;
 mod imap;
 mod mime;
 mod model;
+mod pager;
 mod presets;
 mod render;
 mod secrets;
@@ -48,6 +49,7 @@ async fn run() -> Result<()> {
 
     let cli = parse_cli();
     crate::theme::init(cli.color);
+    let no_pager = cli.no_pager;
     let config_dir = resolve_config_dir(cli.config_dir.as_deref())?;
     let mut config = load_config(&config_dir)?;
     migrate_legacy_passwords(&config_dir, &mut config)?;
@@ -94,7 +96,9 @@ async fn run() -> Result<()> {
                     remember_mailbox(&config_dir, &mut config, &account, &page.mailbox);
                     render::print_page(&page.mailbox, &page.messages, format)
                 }
-                Command::Read(args) => read_message(&account, &password, args, inbox).await,
+                Command::Read(args) => {
+                    read_message(&account, &password, args, inbox, no_pager).await
+                }
                 Command::Reply(args) => reply_message(&account, &password, args, inbox).await,
                 Command::Forward(args) => forward_messages(&account, &password, args, inbox).await,
                 Command::Attachments(args) => attachments(&account, &password, args, inbox).await,
@@ -555,6 +559,7 @@ async fn read_message(
     password: &str,
     args: ReadArgs,
     inbox: String,
+    no_pager: bool,
 ) -> Result<()> {
     let mailbox = args
         .mailbox
@@ -572,6 +577,7 @@ async fn read_message(
         output_for_read(args.format),
         args.html,
         args.headers_only,
+        no_pager,
     )
 }
 
@@ -1365,5 +1371,16 @@ mod tests {
             "abcdefghijklmnop"
         );
         assert_eq!(clean_password(" pass phrase \n", false), " pass phrase ");
+    }
+
+    #[test]
+    fn paging_can_be_disabled() {
+        use clap::Parser;
+
+        let cli = Cli::try_parse_from(["email", "--no-pager", "list"]).unwrap();
+        assert!(cli.no_pager);
+
+        let cli = Cli::try_parse_from(["email", "list"]).unwrap();
+        assert!(!cli.no_pager);
     }
 }
