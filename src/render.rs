@@ -83,7 +83,7 @@ pub fn print_message(
         }
         OutputFormat::Table => {
             let mut buffer = Vec::new();
-            write_message_text(&mut buffer, message, html, headers_only)?;
+            write_message_text(&mut buffer, message, html, headers_only, body_width())?;
             let text = String::from_utf8_lossy(&buffer);
             if no_pager {
                 io::stdout().write_all(&buffer)?;
@@ -101,6 +101,7 @@ fn write_message_text(
     message: &ParsedMessage,
     html: bool,
     headers_only: bool,
+    width: usize,
 ) -> io::Result<()> {
     let theme = current();
     if !message.from.is_empty() {
@@ -181,12 +182,103 @@ fn write_message_text(
     if body.trim().is_empty() {
         writeln!(out, "{}", current().paint(Role::Muted, "(no body)"))?;
     } else {
+        let body = wrap_body(&body, width);
         out.write_all(body.as_bytes())?;
         if !body.ends_with('\n') {
             writeln!(out)?;
         }
     }
     Ok(())
+}
+
+const DEFAULT_WIDTH: usize = 80;
+const MIN_WIDTH: usize = 40;
+const MAX_WIDTH: usize = 100;
+
+fn body_width() -> usize {
+    std::env::var("COLUMNS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(DEFAULT_WIDTH)
+        .clamp(MIN_WIDTH, MAX_WIDTH)
+}
+
+/// Wrap plain-text mail to the terminal width. Hard-wrapped mail keeps its
+/// existing breaks, quoted replies repeat the `>` prefix, and indented code or
+/// signatures stay untouched.
+fn wrap_body(text: &str, width: usize) -> String {
+    let width = width.max(1);
+    let mut out = String::new();
+
+    for (index, line) in text.lines().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str(&wrap_line(line, width));
+    }
+
+    if text.ends_with('\n') {
+        out.push('\n');
+    }
+
+    out
+}
+
+fn wrap_line(line: &str, width: usize) -> String {
+    if line.trim().is_empty() {
+        return String::new();
+    }
+    if line.starts_with('\t') || line.starts_with("    ") {
+        return line.to_string();
+    }
+
+    let (prefix, content) = split_prefix(line);
+    if content.starts_with('\t') || content.starts_with("    ") {
+        return line.to_string();
+    }
+
+    let available = width.saturating_sub(prefix.chars().count()).max(1);
+    let mut lines = Vec::new();
+    let mut current = String::new();
+
+    for word in content.split_whitespace() {
+        if current.is_empty() {
+            current.push_str(word);
+        } else if current.chars().count() + 1 + word.chars().count() <= available {
+            current.push(' ');
+            current.push_str(word);
+        } else {
+            lines.push(std::mem::take(&mut current));
+            current.push_str(word);
+        }
+    }
+
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        return prefix.trim_end().to_string();
+    }
+
+    lines
+        .iter()
+        .map(|line| format!("{prefix}{line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn split_prefix(line: &str) -> (&str, &str) {
+    let mut end = 0;
+
+    for (index, character) in line.char_indices() {
+        if character == ' ' || character == '\t' || character == '>' {
+            end = index + character.len_utf8();
+        } else {
+            break;
+        }
+    }
+
+    line.split_at(end)
 }
 
 pub fn print_attachments(message: &ParsedMessage, format: OutputFormat) -> Result<()> {
@@ -568,5 +660,42 @@ fn size(bytes: u64) -> String {
         format!("{:.1} KB", bytes / KB)
     } else {
         format!("{} B", bytes as u64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wraps_long_paragraphs_to_the_width() {
+        let text = "word ".repeat(30);
+        let wrapped = wrap_body(text.trim(), 20);
+
+        assert!(wrapped.lines().all(|line| line.chars().count() <= 20));
+        assert_eq!(wrapped.split_whitespace().count(), 30);
+    }
+
+    #[test]
+    fn keeps_blank_lines_and_the_trailing_newline() {
+        assert_eq!(wrap_body("one\n\ntwo\n", 40), "one\n\ntwo\n");
+    }
+
+    #[test]
+    fn repeats_quote_prefixes_on_every_wrapped_line() {
+        let text = format!("> {}", "word ".repeat(20).trim());
+        let wrapped = wrap_body(&text, 20);
+
+        assert!(wrapped.lines().all(|line| line.starts_with("> ")));
+        assert!(wrapped.lines().all(|line| line.chars().count() <= 20));
+    }
+
+    #[test]
+    fn leaves_indented_code_and_long_tokens_alone() {
+        let code = "    let x = 1; // a very long code line that must not be reflowed";
+        assert_eq!(wrap_body(code, 20), code);
+
+        let url = "https://example.com/a/very/long/path";
+        assert_eq!(wrap_body(url, 10), url);
     }
 }
