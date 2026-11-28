@@ -9,7 +9,7 @@ use mail_parser::{Address, MessageParser, MimeHeaders};
 use native_tls::TlsConnector;
 
 use crate::config::{Account, TlsMode};
-use crate::mime::{RawAttachment, strip_html};
+use crate::mime::{self, RawAttachment, strip_html};
 use crate::model::{Attachment, Folder, MessageSummary, ParsedMessage};
 use crate::presets::Preset;
 
@@ -795,7 +795,7 @@ fn format_address(address: &Address<'_>) -> String {
         .map(
             |addr| match (addr.name.as_deref(), addr.address.as_deref()) {
                 (Some(name), Some(email)) if !name.trim().is_empty() => {
-                    format!("{} <{}>", name.trim(), email)
+                    format!("{} <{}>", mime::display_phrase(name), email)
                 }
                 (_, Some(email)) => email.to_string(),
                 (Some(name), None) => name.to_string(),

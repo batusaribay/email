@@ -48,7 +48,7 @@ pub fn build_message(message: &OutgoingMessage) -> Result<BuiltMessage> {
     let from = if from_name.is_empty() {
         from_email.clone()
     } else {
-        format!("{} <{from_email}>", encode_rfc2047(&from_name))
+        format!("{} <{from_email}>", format_phrase(&from_name))
     };
     let message_id = make_message_id(&from_email);
     let subject = sanitize_header(&message.subject);
@@ -246,11 +246,7 @@ fn encode_mailbox(value: &str) -> String {
     if name.is_empty() {
         return value.to_string();
     }
-    format!(
-        "{} <{}>",
-        encode_rfc2047(name),
-        value[start + 1..end].trim()
-    )
+    format!("{} <{}>", format_phrase(name), value[start + 1..end].trim())
 }
 
 fn filename_param(filename: &str, parameter: &str) -> String {
@@ -356,6 +352,40 @@ fn sanitize_header(value: &str) -> String {
             }
         })
         .collect()
+}
+
+/// Format a display name as an RFC 5322 phrase. Non-ASCII text becomes an
+/// encoded word; ASCII text that contains specials becomes a quoted string.
+pub fn format_phrase(value: &str) -> String {
+    let value = value.trim();
+    if !value.is_ascii() {
+        return encode_rfc2047(value);
+    }
+    quote_phrase(value)
+}
+
+/// Format a display name for the terminal: keep non-ASCII text as it is, but
+/// quote ASCII specials so the result can be split back into addresses.
+pub fn display_phrase(value: &str) -> String {
+    quote_phrase(value.trim())
+}
+
+fn quote_phrase(value: &str) -> String {
+    let needs_quotes = value.chars().any(|character| {
+        matches!(
+            character,
+            '(' | ')' | '<' | '>' | '[' | ']' | ':' | ';' | '@' | '\\' | ',' | '.' | '"'
+        )
+    }) || value.contains("  ")
+        || value
+            .chars()
+            .any(|character| character == '\t' || character.is_control());
+    if needs_quotes {
+        let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{escaped}\"")
+    } else {
+        value.to_string()
+    }
 }
 
 /// Encode non-ASCII header text as RFC 2047 base64 words.
@@ -657,6 +687,22 @@ mod tests {
         let raw = String::from_utf8(build_message(&message).unwrap().bytes).unwrap();
         assert!(!raw.contains("\r\nBcc: evil@example.com\r\n"));
         assert!(raw.contains("To: bob@example.com Bcc: evil@example.com\r\n"));
+    }
+
+    #[test]
+    fn quotes_ascii_display_names_with_specials() {
+        assert_eq!(format_phrase("Doe, John"), "\"Doe, John\"");
+        assert_eq!(format_phrase("Alice Example"), "Alice Example");
+        assert_eq!(format_phrase("A \"quote\""), "\"A \\\"quote\\\"\"");
+        assert_eq!(format_phrase("a\\b"), "\"a\\\\b\"");
+        assert!(format_phrase("Jöhn").starts_with("=?UTF-8?B?"));
+        assert_eq!(display_phrase("Doe, John"), "\"Doe, John\"");
+        assert_eq!(display_phrase("Jöhn"), "Jöhn");
+
+        let mut message = sample(Vec::new());
+        message.from_name = "Doe, John".to_string();
+        let raw = String::from_utf8(build_message(&message).unwrap().bytes).unwrap();
+        assert!(raw.contains("From: \"Doe, John\" <alice@example.com>\r\n"));
     }
 
     #[test]

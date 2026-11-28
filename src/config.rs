@@ -235,6 +235,12 @@ pub fn resolve_config_dir(explicit: Option<&Path>) -> Result<PathBuf> {
     {
         return Ok(PathBuf::from(path).join(APP_DIR_NAME));
     }
+    #[cfg(windows)]
+    if let Some(path) = env::var_os("APPDATA")
+        && !path.is_empty()
+    {
+        return Ok(PathBuf::from(path).join(APP_DIR_NAME));
+    }
     if let Some(home) = home_dir() {
         return Ok(home.join(".config").join(APP_DIR_NAME));
     }
@@ -311,6 +317,17 @@ pub fn save_config(dir: &Path, config: &Config) -> Result<()> {
 pub fn migrate_legacy_config(dir: &Path, config: &Config) -> Result<bool> {
     let legacy = legacy_config_path(dir);
     if !legacy.is_file() {
+        return Ok(false);
+    }
+    if config
+        .accounts
+        .iter()
+        .any(|account| account.password.is_some())
+    {
+        eprintln!(
+            "warning: leaving {} in place because a password could not be moved to the OS keyring",
+            legacy.display()
+        );
         return Ok(false);
     }
     save_config(dir, config)?;
@@ -443,6 +460,27 @@ mod tests {
             load_config(&dir).unwrap().accounts[0].email,
             "a@example.com"
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_legacy_json_when_a_password_remains() {
+        let dir = std::env::temp_dir().join(format!(
+            "email-config-test-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let mut config = Config::default();
+        let mut account = account("a@example.com");
+        account.password = Some("super-secret".to_string());
+        config.upsert(account);
+        let legacy = legacy_config_path(&dir);
+        fs::write(&legacy, "{}").unwrap();
+
+        assert!(!migrate_legacy_config(&dir, &config).unwrap());
+        assert!(legacy.exists());
+        assert!(!config_path(&dir).exists());
         fs::remove_dir_all(dir).unwrap();
     }
 

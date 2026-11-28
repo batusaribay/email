@@ -526,7 +526,7 @@ async fn search_messages(
     let query = (!query.trim().is_empty()).then_some(query);
     let mailbox = match args.mailbox {
         Some(mailbox) => mailbox,
-        None if account.is_gmail() => {
+        None if account.is_gmail() && query.is_some() => {
             if account.mailboxes.all.trim().is_empty() {
                 inbox
             } else {
@@ -863,7 +863,10 @@ async fn move_messages(
     args: MoveArgs,
     inbox: String,
 ) -> Result<()> {
-    let mailbox = args.mailbox.unwrap_or(inbox);
+    let mailbox = args
+        .mailbox
+        .or_else(|| account.last_mailbox.clone())
+        .unwrap_or(inbox);
     imap::move_messages(account, password, &mailbox, &args.uids, &args.target).await?;
     println!(
         "Moved {} message{} to '{}'.",
@@ -875,7 +878,10 @@ async fn move_messages(
 }
 
 async fn archive(account: &Account, password: &str, args: IdsArgs, inbox: String) -> Result<()> {
-    let mailbox = args.mailbox.unwrap_or(inbox);
+    let mailbox = args
+        .mailbox
+        .or_else(|| account.last_mailbox.clone())
+        .unwrap_or(inbox);
     imap::archive(account, password, &mailbox, &args.uids).await?;
     println!(
         "Archived {} message{}.",
@@ -886,7 +892,10 @@ async fn archive(account: &Account, password: &str, args: IdsArgs, inbox: String
 }
 
 async fn trash(account: &Account, password: &str, args: IdsArgs, inbox: String) -> Result<()> {
-    let mailbox = args.mailbox.unwrap_or(inbox);
+    let mailbox = args
+        .mailbox
+        .or_else(|| account.last_mailbox.clone())
+        .unwrap_or(inbox);
     imap::trash(account, password, &mailbox, &args.uids).await?;
     println!(
         "Moved {} message{} to the trash.",

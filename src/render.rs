@@ -199,6 +199,7 @@ fn body_width() -> usize {
     std::env::var("COLUMNS")
         .ok()
         .and_then(|value| value.parse().ok())
+        .or_else(|| terminal_size::terminal_size().map(|(width, _)| usize::from(width.0)))
         .unwrap_or(DEFAULT_WIDTH)
         .clamp(MIN_WIDTH, MAX_WIDTH)
 }

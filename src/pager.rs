@@ -81,7 +81,7 @@ fn run<W: Write, R: BufRead>(
 
         let mut answer = String::new();
         let read = input.read_line(&mut answer)?;
-        out.write_all(b"\r\x1b[K")?;
+        clear_status(out, width)?;
         if read == 0 || matches!(answer.trim(), "q" | "Q") {
             out.write_all(b"\n")?;
             return Ok(());
@@ -92,6 +92,18 @@ fn run<W: Write, R: BufRead>(
 fn write_direct(out: &mut impl Write, text: &str) -> io::Result<()> {
     out.write_all(text.as_bytes())?;
     out.flush()
+}
+
+fn clear_status(out: &mut impl Write, width: Option<usize>) -> io::Result<()> {
+    if cfg!(windows)
+        && let Some(width) = width
+    {
+        out.write_all(b"\r")?;
+        out.write_all(" ".repeat(width).as_bytes())?;
+        out.write_all(b"\r")
+    } else {
+        out.write_all(b"\r\x1b[K")
+    }
 }
 
 /// A status bar on the last row, left for progress and right for the keys.
@@ -132,7 +144,10 @@ fn tty_input() -> Option<BufReader<File>> {
 }
 
 fn terminal_size() -> Option<(usize, usize)> {
-    size_from_tty()
+    size_from_tty().or_else(|| {
+        ::terminal_size::terminal_size()
+            .map(|(width, height)| (height.0 as usize, width.0 as usize))
+    })
 }
 
 /// `stty` is asked first because it reflects resizes, while `LINES` is often a
@@ -179,7 +194,10 @@ fn parse_width(value: Option<&str>) -> Option<usize> {
 }
 
 fn disabled(value: Option<&OsStr>) -> bool {
-    value.is_some_and(|value| !value.is_empty())
+    value.is_some_and(|value| {
+        let value = value.to_string_lossy();
+        !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
+    })
 }
 
 #[cfg(test)]
@@ -296,7 +314,9 @@ mod tests {
     #[test]
     fn no_pager_disables_paging() {
         assert!(disabled(Some(OsStr::new("1"))));
-        assert!(!disabled(None));
+        assert!(disabled(Some(OsStr::new("true"))));
+        assert!(!disabled(Some(OsStr::new("0"))));
         assert!(!disabled(Some(OsStr::new(""))));
+        assert!(!disabled(None));
     }
 }
