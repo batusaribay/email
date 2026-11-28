@@ -48,7 +48,7 @@ async fn run() -> Result<()> {
     }
 
     let cli = parse_cli();
-    crate::theme::init(cli.color);
+    crate::theme::init();
     let no_pager = cli.no_pager;
     let config_dir = resolve_config_dir(cli.config_dir.as_deref())?;
     let mut config = load_config(&config_dir)?;

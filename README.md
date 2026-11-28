@@ -53,7 +53,6 @@ Commands:
 Options:
       --config-dir <DIR>  Configuration directory
       --account <EMAIL>   Account email to use
-      --color <WHEN>      Color output: auto, always, or never [default: auto]
       --no-pager          Print formatted text without paging it
   -h, --help              Print help
   -V, --version           Print version

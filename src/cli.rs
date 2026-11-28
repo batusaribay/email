@@ -26,16 +26,6 @@ pub struct Cli {
     #[arg(long, global = true, env = "EMAIL_ACCOUNT", value_name = "EMAIL")]
     pub account: Option<String>,
 
-    /// Color output: auto, always, or never
-    #[arg(
-        long,
-        global = true,
-        value_enum,
-        default_value = "auto",
-        value_name = "WHEN"
-    )]
-    pub color: crate::theme::ColorMode,
-
     /// Print formatted text without paging it
     #[arg(long, global = true)]
     pub no_pager: bool,
