@@ -66,7 +66,14 @@ async fn run() -> Result<()> {
 
     match cli.command {
         Command::Account { command } => {
-            handle_account(&config_dir, &mut config, global_account.as_deref(), command).await
+            handle_account(
+                &config_dir,
+                &mut config,
+                global_account.as_deref(),
+                command,
+                mode,
+            )
+            .await
         }
 
         Command::Send(args) => {
@@ -94,22 +101,24 @@ async fn run() -> Result<()> {
                     let format = args.format;
                     let page = list_messages(&account, &password, args, inbox).await?;
                     remember_mailbox(&config_dir, &mut config, &account, &page.mailbox);
-                    render::print_page(&page.mailbox, &page.messages, format)
+                    render::print_page(&page.mailbox, &page.messages, format, mode)
                 }
                 Command::Search(args) => {
                     let format = args.format;
                     let page = search_messages(&account, &password, args, inbox).await?;
                     remember_mailbox(&config_dir, &mut config, &account, &page.mailbox);
-                    render::print_page(&page.mailbox, &page.messages, format)
+                    render::print_page(&page.mailbox, &page.messages, format, mode)
                 }
                 Command::Read(args) => read_message(&account, &password, args, inbox, mode).await,
                 Command::Reply(args) => reply_message(&account, &password, args, inbox).await,
                 Command::Forward(args) => forward_messages(&account, &password, args, inbox).await,
-                Command::Attachments(args) => attachments(&account, &password, args, inbox).await,
+                Command::Attachments(args) => {
+                    attachments(&account, &password, args, inbox, mode).await
+                }
                 Command::Attachment(args) => {
                     download_attachment(&account, &password, args, inbox).await
                 }
-                Command::Folders(args) => folders(&account, &password, args).await,
+                Command::Folders(args) => folders(&account, &password, args, mode).await,
                 Command::Move(args) => move_messages(&account, &password, args, inbox).await,
                 Command::Archive(args) => archive(&account, &password, args, inbox).await,
                 Command::Trash(args) => trash(&account, &password, args, inbox).await,
@@ -185,19 +194,20 @@ async fn handle_account(
     config: &mut Config,
     global_account: Option<&str>,
     command: AccountCommand,
+    mode: output::Mode,
 ) -> Result<()> {
     match command {
         AccountCommand::Add(args) => add_account(config_dir, config, args),
-        AccountCommand::List { format } => render::print_accounts(config, format),
+        AccountCommand::List { format } => render::print_accounts(config, format, mode),
         AccountCommand::Test { email, format } => {
             let account = select_account(config, email.as_deref().or(global_account))?.clone();
             let password = resolve_password(config_dir, &mut *config, &account)?;
             let imap_result = imap::test(&account, &password).await?;
             let smtp_result = smtp::test(&account, &password).await;
             match smtp_result {
-                Ok(ok) => render::print_test(&account, &imap_result, ok, format),
+                Ok(ok) => render::print_test(&account, &imap_result, ok, format, mode),
                 Err(error) => {
-                    render::print_test(&account, &imap_result, false, format)?;
+                    render::print_test(&account, &imap_result, false, format, mode)?;
                     Err(error)
                 }
             }
@@ -505,7 +515,15 @@ async fn list_messages(
     args: ListArgs,
     inbox: String,
 ) -> Result<imap::SearchResult> {
-    let mailbox = args.mailbox.unwrap_or(inbox);
+    let mailbox = args
+        .mailbox
+        .or_else(|| {
+            account
+                .last_mailbox
+                .clone()
+                .filter(|mailbox| !mailbox.is_empty())
+        })
+        .unwrap_or(inbox);
     imap::search_messages(
         account,
         password,
@@ -530,14 +548,18 @@ async fn search_messages(
     let query = (!query.trim().is_empty()).then_some(query);
     let mailbox = match args.mailbox {
         Some(mailbox) => mailbox,
-        None if account.is_gmail() && query.is_some() => {
-            if account.mailboxes.all.trim().is_empty() {
-                inbox
-            } else {
-                account.mailboxes.all.clone()
-            }
-        }
-        None => inbox,
+        None => account
+            .last_mailbox
+            .clone()
+            .filter(|mailbox| !mailbox.is_empty())
+            .unwrap_or_else(|| {
+                if account.is_gmail() && query.is_some() && !account.mailboxes.all.trim().is_empty()
+                {
+                    account.mailboxes.all.clone()
+                } else {
+                    inbox
+                }
+            }),
     };
     imap::search_messages(
         account,
@@ -756,13 +778,14 @@ async fn attachments(
     password: &str,
     args: AttachmentsArgs,
     inbox: String,
+    mode: output::Mode,
 ) -> Result<()> {
     let mailbox = args
         .mailbox
         .or_else(|| account.last_mailbox.clone())
         .unwrap_or(inbox);
     let message = imap::fetch_message(account, password, &mailbox, args.uid, false).await?;
-    render::print_attachments(&message, args.format)
+    render::print_attachments(&message, args.format, mode)
 }
 
 async fn download_attachment(
@@ -833,15 +856,20 @@ async fn write_attachment(path: &Path, bytes: &[u8], force: bool) -> Result<()> 
     Ok(())
 }
 
-async fn folders(account: &Account, password: &str, args: cli::FolderArgs) -> Result<()> {
+async fn folders(
+    account: &Account,
+    password: &str,
+    args: cli::FolderArgs,
+    mode: output::Mode,
+) -> Result<()> {
     match args.command {
         None => {
             let folders = imap::folders(account, password).await?;
-            render::print_folders(&folders, args.format)
+            render::print_folders(&folders, args.format, mode)
         }
         Some(FolderCommand::List { format }) => {
             let folders = imap::folders(account, password).await?;
-            render::print_folders(&folders, format)
+            render::print_folders(&folders, format, mode)
         }
         Some(FolderCommand::Create { name }) => {
             imap::create_folder(account, password, &name).await?;

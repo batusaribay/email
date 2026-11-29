@@ -10,7 +10,12 @@ use crate::model::{Attachment, Folder, MessageSummary, ParsedMessage, SendResult
 use crate::output;
 use crate::theme::{Role, current};
 
-pub fn print_page(mailbox: &str, messages: &[MessageSummary], format: OutputFormat) -> Result<()> {
+pub fn print_page(
+    mailbox: &str,
+    messages: &[MessageSummary],
+    format: OutputFormat,
+    mode: output::Mode,
+) -> Result<()> {
     match format {
         OutputFormat::Json => {
             #[derive(Serialize)]
@@ -37,8 +42,10 @@ pub fn print_page(mailbox: &str, messages: &[MessageSummary], format: OutputForm
             Ok(())
         }
         OutputFormat::Table => {
+            let mut out = String::new();
             if messages.is_empty() {
-                println!("{}", current().paint(Role::Muted, "No messages."));
+                out.push_str(&current().paint(Role::Muted, "No messages."));
+                out.push('\n');
             } else {
                 let rows: Vec<Vec<String>> = messages
                     .iter()
@@ -51,8 +58,13 @@ pub fn print_page(mailbox: &str, messages: &[MessageSummary], format: OutputForm
                         ]
                     })
                     .collect();
-                print_table(&["UID", "DATE", "FROM", "SUBJECT"], &rows, &[0, 16, 28, 60]);
+                out.push_str(&table_text(
+                    &["UID", "DATE", "FROM", "SUBJECT"],
+                    &rows,
+                    &[0, 16, 28, 60],
+                ));
             }
+            output::write(&out, mode)?;
             Ok(())
         }
     }
@@ -277,7 +289,11 @@ fn split_prefix(line: &str) -> (&str, &str) {
     line.split_at(end)
 }
 
-pub fn print_attachments(message: &ParsedMessage, format: OutputFormat) -> Result<()> {
+pub fn print_attachments(
+    message: &ParsedMessage,
+    format: OutputFormat,
+    mode: output::Mode,
+) -> Result<()> {
     match format {
         OutputFormat::Json => {
             #[derive(Serialize)]
@@ -306,8 +322,10 @@ pub fn print_attachments(message: &ParsedMessage, format: OutputFormat) -> Resul
             Ok(())
         }
         OutputFormat::Table => {
+            let mut out = String::new();
             if message.attachments.is_empty() {
-                println!("{}", current().paint(Role::Muted, "No attachments."));
+                out.push_str(&current().paint(Role::Muted, "No attachments."));
+                out.push('\n');
             } else {
                 let rows: Vec<Vec<String>> = message
                     .attachments
@@ -321,14 +339,19 @@ pub fn print_attachments(message: &ParsedMessage, format: OutputFormat) -> Resul
                         ]
                     })
                     .collect();
-                print_table(&["#", "SIZE", "TYPE", "FILENAME"], &rows, &[3, 10, 30, 70]);
+                out.push_str(&table_text(
+                    &["#", "SIZE", "TYPE", "FILENAME"],
+                    &rows,
+                    &[3, 10, 30, 70],
+                ));
             }
+            output::write(&out, mode)?;
             Ok(())
         }
     }
 }
 
-pub fn print_folders(folders: &[Folder], format: OutputFormat) -> Result<()> {
+pub fn print_folders(folders: &[Folder], format: OutputFormat, mode: output::Mode) -> Result<()> {
     match format {
         OutputFormat::Json => print_json(folders),
         OutputFormat::Plain => {
@@ -344,8 +367,10 @@ pub fn print_folders(folders: &[Folder], format: OutputFormat) -> Result<()> {
             Ok(())
         }
         OutputFormat::Table => {
+            let mut out = String::new();
             if folders.is_empty() {
-                println!("{}", current().paint(Role::Muted, "No folders found."));
+                out.push_str(&current().paint(Role::Muted, "No folders found."));
+                out.push('\n');
             } else {
                 let rows: Vec<Vec<String>> = folders
                     .iter()
@@ -357,14 +382,19 @@ pub fn print_folders(folders: &[Folder], format: OutputFormat) -> Result<()> {
                         ]
                     })
                     .collect();
-                print_table(&["NAME", "DELIMITER", "ATTRIBUTES"], &rows, &[48, 9, 40]);
+                out.push_str(&table_text(
+                    &["NAME", "DELIMITER", "ATTRIBUTES"],
+                    &rows,
+                    &[48, 9, 40],
+                ));
             }
+            output::write(&out, mode)?;
             Ok(())
         }
     }
 }
 
-pub fn print_accounts(config: &Config, format: OutputFormat) -> Result<()> {
+pub fn print_accounts(config: &Config, format: OutputFormat, mode: output::Mode) -> Result<()> {
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
     struct AccountView<'a> {
@@ -410,14 +440,13 @@ pub fn print_accounts(config: &Config, format: OutputFormat) -> Result<()> {
             Ok(())
         }
         OutputFormat::Table => {
+            let mut out = String::new();
             if views.is_empty() {
-                println!(
-                    "{}",
-                    current().paint(
-                        Role::Muted,
-                        "No accounts configured. Run `email account add --email you@example.com`.",
-                    )
-                );
+                out.push_str(&current().paint(
+                    Role::Muted,
+                    "No accounts configured. Run `email account add --email you@example.com`.",
+                ));
+                out.push('\n');
             } else {
                 let rows: Vec<Vec<String>> = views
                     .iter()
@@ -432,12 +461,13 @@ pub fn print_accounts(config: &Config, format: OutputFormat) -> Result<()> {
                         ]
                     })
                     .collect();
-                print_table(
+                out.push_str(&table_text(
                     &["EMAIL", "PRESET", "IMAP", "SMTP", "SAVED", "DEFAULT"],
                     &rows,
                     &[32, 10, 30, 30, 5, 7],
-                );
+                ));
             }
+            output::write(&out, mode)?;
             Ok(())
         }
     }
@@ -448,6 +478,7 @@ pub fn print_test(
     imap: &TestResult,
     smtp_ok: bool,
     format: OutputFormat,
+    mode: output::Mode,
 ) -> Result<()> {
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -474,23 +505,29 @@ pub fn print_test(
                 );
             } else {
                 let theme = current();
-                println!("{} {}", theme.paint(Role::Muted, "Account:"), account.email);
-                println!(
-                    "{} ok ({} messages, {} unread, {} folders)",
+                let mut out = String::new();
+                out.push_str(&format!(
+                    "{} {}\n",
+                    theme.paint(Role::Muted, "Account:"),
+                    account.email
+                ));
+                out.push_str(&format!(
+                    "{} ok ({} messages, {} unread, {} folders)\n",
                     theme.paint(Role::Success, "IMAP:"),
                     imap.messages,
                     imap.unread,
                     imap.folders
-                );
-                println!(
-                    "{} {}",
+                ));
+                out.push_str(&format!(
+                    "{} {}\n",
                     theme.paint(Role::Muted, "SMTP:"),
                     if smtp_ok {
                         theme.paint(Role::Success, "ok")
                     } else {
                         theme.paint(Role::Error, "connection failed")
                     }
-                );
+                ));
+                output::write(&out, mode)?;
             }
             Ok(())
         }
@@ -539,9 +576,10 @@ fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {
     Ok(())
 }
 
-fn print_table(headers: &[&str], rows: &[Vec<String>], max_widths: &[usize]) {
+fn table_text(headers: &[&str], rows: &[Vec<String>], max_widths: &[usize]) -> String {
+    let mut out = String::new();
     if rows.is_empty() {
-        return;
+        return out;
     }
     let columns = headers.len();
     let mut widths = vec![0_usize; columns];
@@ -569,7 +607,8 @@ fn print_table(headers: &[&str], rows: &[Vec<String>], max_widths: &[usize]) {
         .iter()
         .map(|cell| current().paint(Role::Heading, cell))
         .collect();
-    println!("{}", header_cells.join("  "));
+    out.push_str(&header_cells.join("  "));
+    out.push('\n');
     for row in rows {
         let cells: Vec<String> = (0..columns)
             .map(|index| {
@@ -579,8 +618,10 @@ fn print_table(headers: &[&str], rows: &[Vec<String>], max_widths: &[usize]) {
                 )
             })
             .collect();
-        println!("{}", cells.join("  "));
+        out.push_str(&cells.join("  "));
+        out.push('\n');
     }
+    out
 }
 
 fn pad(value: &str, width: usize) -> String {
