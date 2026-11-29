@@ -18,8 +18,13 @@ pub enum Role {
 
 static THEME: OnceLock<Theme> = OnceLock::new();
 
-pub fn init() {
-    let _ = THEME.set(Theme::from_env());
+pub fn init(decorated: bool) {
+    let theme = if decorated {
+        Theme::from_env()
+    } else {
+        Theme::plain()
+    };
+    let _ = THEME.set(theme);
 }
 
 pub fn current() -> Theme {
@@ -44,10 +49,6 @@ impl Theme {
 
     const fn plain() -> Self {
         Self { enabled: false }
-    }
-
-    pub fn enabled(self) -> bool {
-        self.enabled
     }
 
     pub fn paint(self, role: Role, text: &str) -> String {

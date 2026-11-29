@@ -7,7 +7,7 @@ use crate::cli::OutputFormat;
 use crate::config::{Account, Config, Mailboxes};
 use crate::imap::TestResult;
 use crate::model::{Attachment, Folder, MessageSummary, ParsedMessage, SendResult};
-use crate::pager;
+use crate::output;
 use crate::theme::{Role, current};
 
 pub fn print_page(mailbox: &str, messages: &[MessageSummary], format: OutputFormat) -> Result<()> {
@@ -63,7 +63,7 @@ pub fn print_message(
     format: OutputFormat,
     html: bool,
     headers_only: bool,
-    no_pager: bool,
+    mode: output::Mode,
 ) -> Result<()> {
     match format {
         OutputFormat::Json => print_json(message),
@@ -85,13 +85,8 @@ pub fn print_message(
             let mut buffer = Vec::new();
             write_message_text(&mut buffer, message, html, headers_only, body_width())?;
             let text = String::from_utf8_lossy(&buffer);
-            if no_pager {
-                io::stdout().write_all(&buffer)?;
-                Ok(())
-            } else {
-                pager::page(&text, current().enabled())?;
-                Ok(())
-            }
+            output::write(&text, mode)?;
+            Ok(())
         }
     }
 }

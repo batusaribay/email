@@ -26,9 +26,17 @@ pub struct Cli {
     #[arg(long, global = true, env = "EMAIL_ACCOUNT", value_name = "EMAIL")]
     pub account: Option<String>,
 
-    /// Print formatted text without paging it
-    #[arg(long, global = true)]
-    pub no_pager: bool,
+    /// Page long output through less
+    #[arg(long, global = true, conflicts_with_all = ["editor", "slow"])]
+    pub pager: bool,
+
+    /// Open output in $EDITOR
+    #[arg(long, global = true, conflicts_with_all = ["pager", "slow"])]
+    pub editor: bool,
+
+    /// Print output at 1200 characters per minute
+    #[arg(long, global = true, conflicts_with_all = ["pager", "editor"])]
+    pub slow: bool,
 
     #[command(subcommand)]
     pub command: Command,
