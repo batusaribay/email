@@ -6,6 +6,7 @@
 use std::env;
 use std::fs;
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -90,10 +91,11 @@ fn write_editor(text: &str) -> Result<(), String> {
     let mut parts = editor.split_whitespace();
     let program = parts.next().ok_or("$EDITOR is empty")?;
 
-    // A fixed name keeps the last view around and avoids deleting the file
-    // before a GUI editor has read it.
-    let path = env::temp_dir().join(format!("{}-last-output.txt", env!("CARGO_PKG_NAME")));
-    fs::write(&path, text).map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    // A stable file keeps the last view around. It lives in a private
+    // directory, so another user cannot read it or plant a symlink there.
+    let path = editor_path();
+    write_last_output(&path, text)
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
 
     let status = Command::new(program)
         .args(parts)
@@ -106,6 +108,55 @@ fn write_editor(text: &str) -> Result<(), String> {
     } else {
         Err(format!("{program} exited with an error"))
     }
+}
+
+fn editor_path() -> PathBuf {
+    let base = env::var_os("XDG_RUNTIME_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir);
+    let user = env::var("USER")
+        .or_else(|_| env::var("USERNAME"))
+        .unwrap_or_else(|_| "user".to_string());
+    let user: String = user
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    base.join(format!("{}-{user}", env!("CARGO_PKG_NAME")))
+        .join("last-output.txt")
+}
+
+fn write_last_output(path: &Path, text: &str) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("output path has no parent"))?;
+    fs::create_dir_all(parent)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+    }
+    match fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(text.as_bytes())?;
+    file.flush()
 }
 
 fn write_slow(text: &str) -> io::Result<()> {
@@ -150,5 +201,32 @@ mod tests {
         assert!(!Mode::Slow.decorated());
         assert!(Mode::Stdout.decorated());
         assert!(Mode::Pager.decorated());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn editor_output_is_private_and_replaceable() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "editor-output-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let path = dir.join("last-output.txt");
+        write_last_output(&path, "secret").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "secret");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+
+        write_last_output(&path, "new").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
