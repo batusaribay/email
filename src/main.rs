@@ -515,15 +515,24 @@ async fn list_messages(
     args: ListArgs,
     inbox: String,
 ) -> Result<imap::SearchResult> {
-    let mailbox = args
-        .mailbox
-        .or_else(|| {
-            account
-                .last_mailbox
-                .clone()
-                .filter(|mailbox| !mailbox.is_empty())
-        })
-        .unwrap_or(inbox);
+    let mailbox = if args.all {
+        let all = account.mailboxes.all.trim();
+        if all.is_empty() {
+            bail!(
+                "this account has no All Mail mailbox configured; set it with `email account add --all-mailbox`"
+            );
+        }
+        all.to_string()
+    } else {
+        args.mailbox
+            .or_else(|| {
+                account
+                    .last_mailbox
+                    .clone()
+                    .filter(|mailbox| !mailbox.is_empty())
+            })
+            .unwrap_or(inbox)
+    };
     imap::search_messages(
         account,
         password,
@@ -546,20 +555,32 @@ async fn search_messages(
 ) -> Result<imap::SearchResult> {
     let query = args.query.join(" ");
     let query = (!query.trim().is_empty()).then_some(query);
-    let mailbox = match args.mailbox {
-        Some(mailbox) => mailbox,
-        None => account
-            .last_mailbox
-            .clone()
-            .filter(|mailbox| !mailbox.is_empty())
-            .unwrap_or_else(|| {
-                if account.is_gmail() && query.is_some() && !account.mailboxes.all.trim().is_empty()
-                {
-                    account.mailboxes.all.clone()
-                } else {
-                    inbox
-                }
-            }),
+    let mailbox = if args.all {
+        let all = account.mailboxes.all.trim();
+        if all.is_empty() {
+            bail!(
+                "this account has no All Mail mailbox configured; set it with `email account add --all-mailbox`"
+            );
+        }
+        all.to_string()
+    } else {
+        match args.mailbox {
+            Some(mailbox) => mailbox,
+            None => account
+                .last_mailbox
+                .clone()
+                .filter(|mailbox| !mailbox.is_empty())
+                .unwrap_or_else(|| {
+                    if account.is_gmail()
+                        && query.is_some()
+                        && !account.mailboxes.all.trim().is_empty()
+                    {
+                        account.mailboxes.all.clone()
+                    } else {
+                        inbox
+                    }
+                }),
+        }
     };
     imap::search_messages(
         account,
@@ -1412,6 +1433,16 @@ mod tests {
             "abcdefghijklmnop"
         );
         assert_eq!(clean_password(" pass phrase \n", false), " pass phrase ");
+    }
+
+    #[test]
+    fn all_mail_conflicts_with_an_explicit_mailbox() {
+        use clap::Parser;
+
+        assert!(Cli::try_parse_from(["email", "list", "--all"]).is_ok());
+        assert!(Cli::try_parse_from(["email", "search", "--all", "invoice"]).is_ok());
+        assert!(Cli::try_parse_from(["email", "list", "--all", "-m", "INBOX"]).is_err());
+        assert!(Cli::try_parse_from(["email", "search", "-a", "-m", "INBOX", "invoice"]).is_err());
     }
 
     #[test]

@@ -221,6 +221,10 @@ pub struct ListArgs {
     #[arg(short = 'm', long, value_name = "MAILBOX")]
     pub mailbox: Option<String>,
 
+    /// List the All Mail mailbox, which includes sent and archived mail.
+    #[arg(short = 'a', long, conflicts_with = "mailbox")]
+    pub all: bool,
+
     /// Maximum number of messages to return (1-500).
     #[arg(
         short = 'n',
@@ -273,6 +277,10 @@ pub struct SearchArgs {
     /// Mailbox to search (defaults to INBOX, or All Mail for Gmail queries).
     #[arg(short = 'm', long, value_name = "MAILBOX")]
     pub mailbox: Option<String>,
+
+    /// Search All Mail instead of the remembered mailbox.
+    #[arg(short = 'a', long, conflicts_with = "mailbox")]
+    pub all: bool,
 
     /// Maximum number of messages to return (1-500).
     #[arg(

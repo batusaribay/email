@@ -62,7 +62,9 @@ Options:
 
 ```bash
 email list -n 20
+email list --all
 email search 'from:alice has:attachment'
+email search --all "invoice"
 email read 4821 --format json
 email send --to alice@example.com -s 'Hello' -b 'From the terminal.'
 email send --to alice@example.com -s 'Hello' --editor
@@ -73,6 +75,10 @@ email send --to alice@example.com -s 'Hello' --editor
 Gmail requires an app password, not the account password. Multiple UIDs can be
 passed with spaces or commas, and `--editor` opens `$VISUAL` or `$EDITOR` for a
 multiline body.
+
+`--all` lists or searches the account's All Mail mailbox. On Gmail that includes
+received, sent, and archived mail, but not Spam or Trash. It conflicts with
+`--mailbox`.
 
 ## Config
 
