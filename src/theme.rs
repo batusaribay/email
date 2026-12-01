@@ -56,11 +56,11 @@ impl Theme {
             return text.to_string();
         }
         let code = match role {
-            Role::Heading => "1;97",
+            Role::Heading => "1;36",
             Role::Bold => "1",
             Role::Muted => "2",
-            Role::Success => "1",
-            Role::Error => "1;97",
+            Role::Success => "32",
+            Role::Error => "31",
         };
         format!("\x1b[{code}m{text}\x1b[0m")
     }
