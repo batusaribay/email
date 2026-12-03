@@ -1,9 +1,11 @@
 //! Output modes for rendered text.
 //!
-//! Default output is plain stdout. `--pager` sends the text through `less`
-//! and `--slow` prints at 1200 chars/min.
+//! Default output is plain stdout. `--pager` sends the text through `$PAGER`,
+//! or less when it is unset, and `--slow` prints at 1200 chars/min.
 
-use std::io::{self, Write};
+use std::env;
+use std::io::{self, IsTerminal, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -36,6 +38,14 @@ impl Mode {
     }
 }
 
+/// Paging a pipe is pointless and hides the flag being ignored, so refuse.
+pub fn require_terminal(mode: Mode) -> Result<(), &'static str> {
+    if mode == Mode::Pager && !io::stdout().is_terminal() {
+        return Err("--pager needs a terminal; drop it when piping output");
+    }
+    Ok(())
+}
+
 pub fn write(text: &str, mode: Mode) -> io::Result<()> {
     match mode {
         Mode::Stdout => write_stdout(text),
@@ -51,10 +61,20 @@ fn write_stdout(text: &str) -> io::Result<()> {
 }
 
 fn write_pager(text: &str) -> io::Result<()> {
-    let mut child = Command::new("less")
-        .arg("-R")
-        .stdin(Stdio::piped())
-        .spawn()?;
+    let (program, arguments) = pager_command();
+    let mut command = Command::new(&program);
+    command.args(&arguments);
+    // `-R` is a less option; other pagers reject it. `$LESS` still applies.
+    if is_less(&program) && !arguments.iter().any(|argument| argument == "-R") {
+        command.arg("-R");
+    }
+
+    let mut child = command.stdin(Stdio::piped()).spawn().map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("cannot start pager `{program}`: {error}"),
+        )
+    })?;
 
     if let Some(mut stdin) = child.stdin.take() {
         match stdin.write_all(text.as_bytes()) {
@@ -68,8 +88,67 @@ fn write_pager(text: &str) -> io::Result<()> {
     if status.success() {
         Ok(())
     } else {
-        Err(io::Error::other("less exited with an error"))
+        Err(io::Error::other(format!("{program} exited with an error")))
     }
+}
+
+fn pager_command() -> (String, Vec<String>) {
+    let value = env::var("PAGER")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "less".to_string());
+
+    let mut parts = split_command(&value);
+    if parts.is_empty() {
+        return ("less".to_string(), Vec::new());
+    }
+    let program = parts.remove(0);
+    (program, parts)
+}
+
+fn split_command(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    let mut started = false;
+
+    for character in text.chars() {
+        match quote {
+            Some(open) if character == open => quote = None,
+            Some(_) => current.push(character),
+            None if character == '"' || character == '\'' => {
+                quote = Some(character);
+                started = true;
+            }
+            None if character.is_whitespace() => {
+                if started {
+                    parts.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            None => {
+                current.push(character);
+                started = true;
+            }
+        }
+    }
+
+    if started {
+        parts.push(current);
+    }
+    parts
+}
+
+fn is_less(program: &str) -> bool {
+    let Some(name) = Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+    else {
+        return false;
+    };
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    name.eq_ignore_ascii_case("less")
 }
 
 fn write_slow(text: &str) -> io::Result<()> {
@@ -109,5 +188,31 @@ mod tests {
         assert!(!Mode::Slow.decorated());
         assert!(Mode::Stdout.decorated());
         assert!(Mode::Pager.decorated());
+    }
+
+    #[test]
+    fn splits_pager_commands() {
+        assert_eq!(split_command("less"), vec!["less"]);
+        assert_eq!(split_command("less -X -R"), vec!["less", "-X", "-R"]);
+        assert_eq!(
+            split_command("  bat   --paging=always "),
+            vec!["bat", "--paging=always"]
+        );
+        assert_eq!(
+            split_command("\"/opt/my pager/pager\" --wait"),
+            vec!["/opt/my pager/pager", "--wait"]
+        );
+        assert_eq!(split_command("''"), vec![""]);
+        assert!(split_command("   ").is_empty());
+    }
+
+    #[test]
+    fn recognises_less_by_basename() {
+        assert!(is_less("less"));
+        assert!(is_less("/usr/bin/less"));
+        assert!(is_less("/usr/bin/LESS"));
+        assert!(is_less("less.exe"));
+        assert!(!is_less("bat"));
+        assert!(!is_less("/usr/bin/more"));
     }
 }

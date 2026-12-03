@@ -55,6 +55,10 @@ async fn run() -> Result<()> {
             std::process::exit(2);
         }
     };
+    if let Err(error) = output::require_terminal(mode) {
+        eprintln!("error: {error}");
+        std::process::exit(2);
+    }
     crate::theme::init(mode.decorated());
     let config_dir = resolve_config_dir(cli.config_dir.as_deref())?;
     let mut config = load_config(&config_dir)?;

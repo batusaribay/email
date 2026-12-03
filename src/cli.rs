@@ -26,7 +26,7 @@ pub struct Cli {
     #[arg(long, global = true, env = "EMAIL_ACCOUNT", value_name = "EMAIL")]
     pub account: Option<String>,
 
-    /// Page long output through less
+    /// Page output through $PAGER, or less
     #[arg(long, global = true, conflicts_with_all = ["slow"])]
     pub pager: bool,
 
