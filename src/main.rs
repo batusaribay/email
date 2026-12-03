@@ -730,11 +730,12 @@ async fn reply_message(
         .unwrap_or(inbox);
     let mark_seen = should_mark_seen(args.dry_run, false);
     let original = imap::fetch_message(account, password, &mailbox, args.uid, mark_seen).await?;
-    let recipient = if original.reply_to.trim().is_empty() {
-        original.from.trim()
-    } else {
-        original.reply_to.trim()
-    };
+    let recipient = reply_recipient(
+        original.from.trim(),
+        original.to.trim(),
+        original.reply_to.trim(),
+        &account.email,
+    );
     if recipient.is_empty() {
         bail!("message {} has no From or Reply-To header", args.uid);
     }
@@ -1387,6 +1388,21 @@ fn extract_email(value: &str) -> String {
     value.trim().trim_matches('"').to_ascii_lowercase()
 }
 
+fn reply_recipient<'a>(
+    from: &'a str,
+    to: &'a str,
+    reply_to: &'a str,
+    account_email: &str,
+) -> &'a str {
+    if !reply_to.trim().is_empty() {
+        return reply_to.trim();
+    }
+    if extract_email(from) == extract_email(account_email) && !to.trim().is_empty() {
+        return to.trim();
+    }
+    from.trim()
+}
+
 fn write_stdout(bytes: &[u8]) -> Result<()> {
     let mut stdout = std::io::stdout().lock();
     stdout.write_all(bytes)?;
@@ -1681,6 +1697,41 @@ mod tests {
         let values = split_addresses("\"Doe, Jane\" <jane@example.com>, bob@example.com");
         assert_eq!(values.len(), 2);
         assert_eq!(extract_email(&values[0]), "jane@example.com");
+    }
+
+    #[test]
+    fn replies_to_the_original_recipient_when_replying_to_own_message() {
+        assert_eq!(
+            reply_recipient(
+                "Batu Sarıbay <BatuSaribay@Gmail.com>",
+                "support@tryhackme.com",
+                "",
+                "batusaribay@gmail.com"
+            ),
+            "support@tryhackme.com"
+        );
+        assert_eq!(
+            reply_recipient(
+                "Alice <alice@example.com>",
+                "bob@example.com",
+                "",
+                "batusaribay@gmail.com"
+            ),
+            "Alice <alice@example.com>"
+        );
+        assert_eq!(
+            reply_recipient(
+                "alice@example.com",
+                "ignored@example.com",
+                "help@example.com",
+                "batusaribay@gmail.com"
+            ),
+            "help@example.com"
+        );
+        assert_eq!(
+            reply_recipient("batusaribay@gmail.com", "", "", "batusaribay@gmail.com"),
+            "batusaribay@gmail.com"
+        );
     }
 
     #[test]
