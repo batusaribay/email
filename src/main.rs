@@ -37,8 +37,28 @@ async fn main() {
     sigpipe::reset();
     if let Err(error) = run().await {
         eprintln!("error: {error:#}");
-        std::process::exit(1);
+        let code = if error.downcast_ref::<UsageError>().is_some() {
+            2
+        } else {
+            1
+        };
+        std::process::exit(code);
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct UsageError(String);
+
+impl std::fmt::Display for UsageError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UsageError {}
+
+pub(crate) fn usage(message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(UsageError(message.into()))
 }
 
 async fn run() -> Result<()> {
@@ -264,7 +284,17 @@ fn validate_account_email(email: &str) -> Result<()> {
     email
         .parse::<lettre::address::Address>()
         .map(|_| ())
-        .with_context(|| format!("'{email}' is not a valid email address"))
+        .map_err(|_| usage(format!("'{email}' is not a valid email address")))
+}
+
+fn validate_addresses(value: &str, field: &str) -> Result<()> {
+    if value.trim().is_empty() {
+        return Ok(());
+    }
+    value
+        .parse::<lettre::message::Mailboxes>()
+        .map(|_| ())
+        .map_err(|_| usage(format!("could not parse {field} addresses: {value}")))
 }
 
 fn add_account(config_dir: &Path, config: &mut Config, args: AddAccountArgs) -> Result<()> {
@@ -272,7 +302,7 @@ fn add_account(config_dir: &Path, config: &mut Config, args: AddAccountArgs) -> 
     validate_account_email(&email)?;
     let preset = match args.preset.as_deref() {
         Some(name) => {
-            Preset::parse(name).ok_or_else(|| anyhow::anyhow!("unknown preset '{name}'"))?
+            Preset::parse(name).ok_or_else(|| usage(format!("unknown preset '{name}'")))?
         }
         None => Preset::detect(&email),
     };
@@ -297,7 +327,9 @@ fn add_account(config_dir: &Path, config: &mut Config, args: AddAccountArgs) -> 
     let imap_host = args.imap_host.unwrap_or_else(|| defaults.imap.host.clone());
     let smtp_host = args.smtp_host.unwrap_or_else(|| defaults.smtp.host.clone());
     if imap_host.trim().is_empty() || smtp_host.trim().is_empty() {
-        bail!("custom accounts need --imap-host and --smtp-host (or choose a known --preset)");
+        return Err(usage(
+            "custom accounts need --imap-host and --smtp-host (or choose a known --preset)",
+        ));
     }
 
     let mut mailboxes: Mailboxes = defaults.mailboxes;
@@ -421,12 +453,15 @@ fn resolve_password(config_dir: &Path, config: &mut Config, account: &Account) -
         }
         Ok(_) => {}
         Err(error) => {
-            if account.password.is_none() {
-                return Err(error);
+            if account.password.is_some() {
+                eprintln!(
+                    "warning: OS keyring unavailable; using the legacy password for this session"
+                );
+            } else {
+                eprintln!(
+                    "warning: OS keyring unavailable ({error}); falling back to a prompt or EMAIL_PASSWORD"
+                );
             }
-            eprintln!(
-                "warning: OS keyring unavailable; using the legacy password for this session"
-            );
         }
     }
     if let Some(password) = account.password.as_deref()
@@ -633,6 +668,13 @@ async fn read_message(
 }
 
 async fn send_message(account: &Account, password: Option<&str>, args: SendArgs) -> Result<()> {
+    validate_addresses(&args.to, "To")?;
+    if let Some(cc) = args.cc.as_deref() {
+        validate_addresses(cc, "Cc")?;
+    }
+    if let Some(bcc) = args.bcc.as_deref() {
+        validate_addresses(bcc, "Bcc")?;
+    }
     let body = resolve_body(args.body.as_deref(), args.body_file.as_deref(), args.editor).await?;
     let attachments = expand_paths(args.attach);
     let message = OutgoingMessage {
@@ -967,15 +1009,7 @@ async fn mark(account: &Account, password: &str, args: MarkArgs, inbox: String) 
         .mailbox
         .or_else(|| account.last_mailbox.clone())
         .unwrap_or(inbox);
-    let (add, remove, description): (Vec<&'static str>, Vec<&'static str>, &str) = if args.read {
-        (Vec::new(), vec!["\\Seen"], "read")
-    } else if args.unread {
-        (vec!["\\Seen"], Vec::new(), "unread")
-    } else if args.star {
-        (vec!["\\Flagged"], Vec::new(), "starred")
-    } else {
-        (Vec::new(), vec!["\\Flagged"], "unstarred")
-    };
+    let (add, remove, description) = mark_changes(args.read, args.unread, args.star);
     imap::set_flags(account, password, &mailbox, &args.uids, &add, &remove).await?;
     println!(
         "Marked {} message{} as {description}.",
@@ -983,6 +1017,22 @@ async fn mark(account: &Account, password: &str, args: MarkArgs, inbox: String) 
         plural(args.uids.len())
     );
     Ok(())
+}
+
+fn mark_changes(
+    read: bool,
+    unread: bool,
+    star: bool,
+) -> (Vec<&'static str>, Vec<&'static str>, &'static str) {
+    if read {
+        (vec!["\\Seen"], Vec::new(), "read")
+    } else if unread {
+        (Vec::new(), vec!["\\Seen"], "unread")
+    } else if star {
+        (vec!["\\Flagged"], Vec::new(), "starred")
+    } else {
+        (Vec::new(), vec!["\\Flagged"], "unstarred")
+    }
 }
 
 fn output_for_read(format: ReadFormat) -> OutputFormat {
@@ -1456,5 +1506,33 @@ mod tests {
         assert!(Cli::try_parse_from(["email", "--pager", "--slow", "list"]).is_err());
         assert!(Cli::try_parse_from(["email", "--slow", "list"]).is_ok());
         assert!(Cli::try_parse_from(["email", "list"]).is_ok());
+    }
+
+    #[test]
+    fn mark_sets_and_clears_the_right_flags() {
+        assert_eq!(
+            mark_changes(true, false, false),
+            (vec!["\\Seen"], Vec::new(), "read")
+        );
+        assert_eq!(
+            mark_changes(false, true, false),
+            (Vec::new(), vec!["\\Seen"], "unread")
+        );
+        assert_eq!(
+            mark_changes(false, false, true),
+            (vec!["\\Flagged"], Vec::new(), "starred")
+        );
+        assert_eq!(
+            mark_changes(false, false, false),
+            (Vec::new(), vec!["\\Flagged"], "unstarred")
+        );
+    }
+
+    #[test]
+    fn recipient_lists_are_validated_before_sending() {
+        assert!(validate_addresses("alice@example.com", "To").is_ok());
+        assert!(validate_addresses("Alice <alice@example.com>, bob@example.com", "To").is_ok());
+        assert!(validate_addresses("not an address", "To").is_err());
+        assert!(validate_addresses("", "Cc").is_ok());
     }
 }

@@ -217,7 +217,7 @@ pub async fn download_attachment(
     index: usize,
 ) -> Result<(Attachment, Vec<u8>)> {
     if index == 0 {
-        bail!("attachment numbers start at 1");
+        return Err(crate::usage("attachment numbers start at 1"));
     }
     let account = account.clone();
     let password = password.to_string();
@@ -917,7 +917,9 @@ fn parse_imap_date(value: &str) -> Result<String> {
     if let Ok(date) = NaiveDate::parse_from_str(value, "%d-%b-%Y") {
         return Ok(date.format("%d-%b-%Y").to_string());
     }
-    bail!("invalid date '{value}': use YYYY-MM-DD or DD-Mon-YYYY")
+    Err(crate::usage(format!(
+        "invalid date '{value}': use YYYY-MM-DD or DD-Mon-YYYY"
+    )))
 }
 
 fn uid_set(uids: &[Uid]) -> String {

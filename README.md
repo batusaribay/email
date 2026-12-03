@@ -75,6 +75,10 @@ Gmail requires an app password, not the account password. Multiple UIDs can be
 passed with spaces or commas, and `--editor` opens `$VISUAL` or `$EDITOR` for a
 multiline body.
 
+Passwords come from `EMAIL_PASSWORD`, then the OS keyring, then a prompt on a
+TTY. If the keyring is unavailable, the prompt is used and the password is not
+stored. Usage mistakes exit 2; runtime failures exit 1.
+
 `--all` lists or searches the account's All Mail mailbox. On Gmail that includes
 received, sent, and archived mail, but not Spam or Trash. It conflicts with
 `--mailbox`.
