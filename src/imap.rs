@@ -102,6 +102,46 @@ pub async fn search_messages(
     .await
 }
 
+pub async fn list_recent(
+    account: &Account,
+    password: &str,
+    mailbox: &str,
+    limit: u32,
+) -> Result<SearchResult> {
+    let account = account.clone();
+    let password = password.to_string();
+    let mailbox = mailbox.to_string();
+    run_imap(account, password, move |session, _account| {
+        let selected = session.select(&mailbox)?;
+        let limit = limit.max(1) as usize;
+
+        // A plain list does not need to know every UID in the mailbox. Start
+        // from UIDNEXT and fetch a short trailing window instead of running
+        // SEARCH ALL, which is what made Gmail listings slow.
+        let Some(uid_next) = selected.uid_next else {
+            let mut uids: Vec<Uid> = session.uid_search("ALL")?.into_iter().collect();
+            uids.sort_unstable();
+            let start = uids.len().saturating_sub(limit);
+            let mut messages = fetch_summaries(session, &mailbox, &uids[start..])?;
+            messages.sort_unstable_by_key(|message| std::cmp::Reverse(message.uid));
+            return Ok(SearchResult { mailbox, messages });
+        };
+
+        let span = (limit as u32).saturating_add(32);
+        let start = uid_next.saturating_sub(span).max(1);
+        let fetches = session.uid_fetch(&format!("{start}:*"), SUMMARY_FETCH)?;
+        let parser = MessageParser::default();
+        let mut messages: Vec<MessageSummary> = fetches
+            .iter()
+            .filter_map(|fetch| summary_from_fetch(fetch, &mailbox, &parser))
+            .collect();
+        messages.sort_unstable_by_key(|message| std::cmp::Reverse(message.uid));
+        messages.truncate(limit);
+        Ok(SearchResult { mailbox, messages })
+    })
+    .await
+}
+
 pub async fn fetch_message(
     account: &Account,
     password: &str,

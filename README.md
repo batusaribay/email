@@ -49,6 +49,8 @@ Commands:
   archive      Remove messages from the inbox
   trash        Move messages to the trash folder
   mark         Set read or starred flags on messages
+  mailto       Open a mailto: link and compose a message
+  default      Make email the system mailto: handler
 
 Options:
       --config-dir <DIR>  Configuration directory
@@ -70,6 +72,13 @@ email send --to alice@example.com -s 'Hello' --editor
 ```
 
 ## Notes
+
+`email default on` writes `~/.local/share/applications/email-mailto.desktop`
+and sets the XDG `x-scheme-handler/mailto` association, so browser mailto links
+open this CLI in foot; `email default off` restores the previous handler, and
+`email default status` prints the current one. `email mailto <uri>` parses to,
+cc, bcc, subject, and the percent-encoded body, opens the editor with the body
+prefilled, and sends after confirmation; `--yes` skips the prompt.
 
 Gmail requires an app password, not the account password. Multiple UIDs can be
 passed with spaces or commas, and `--editor` opens `$VISUAL` or `$EDITOR` for a
@@ -93,6 +102,7 @@ passwords stay in the OS keyring.
 
 **Requirements:** Rust 1.88+, `git`, a C toolchain, OpenSSL, and an unlocked
 Secret Service, KWallet, Keychain, or Credential Manager for password storage.
+The mailto handler needs `xdg-mime` and foot on Linux.
 
 ```bash
 cargo install --git https://github.com/batusaribay/email.git --locked

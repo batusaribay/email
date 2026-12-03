@@ -89,6 +89,28 @@ pub enum Command {
 
     /// Set read or starred flags on messages.
     Mark(MarkArgs),
+
+    /// Open a mailto: link and compose a message.
+    Mailto {
+        /// mailto: URI to compose.
+        uri: String,
+        /// Send without asking for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+
+    /// Make email the system mailto: handler.
+    Default {
+        #[arg(value_enum)]
+        action: DefaultAction,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum DefaultAction {
+    On,
+    Off,
+    Status,
 }
 
 #[derive(Debug, Subcommand)]

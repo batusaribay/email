@@ -12,6 +12,7 @@ mod theme;
 
 use std::collections::HashSet;
 use std::env;
+use std::fs;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
@@ -20,9 +21,9 @@ use clap::{CommandFactory, FromArgMatches};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::cli::{
-    AccountCommand, AddAccountArgs, AttachmentArgs, AttachmentsArgs, Cli, Command, FolderCommand,
-    ForwardArgs, IdsArgs, ListArgs, MarkArgs, MoveArgs, OutputFormat, ReadArgs, ReadFormat,
-    ReplyArgs, SearchArgs, SendArgs,
+    AccountCommand, AddAccountArgs, AttachmentArgs, AttachmentsArgs, Cli, Command, DefaultAction,
+    FolderCommand, ForwardArgs, IdsArgs, ListArgs, MarkArgs, MoveArgs, OutputFormat, ReadArgs,
+    ReadFormat, ReplyArgs, SearchArgs, SendArgs,
 };
 use crate::config::{
     Account, Config, Mailboxes, Server, config_path, expand_tilde, load_config,
@@ -100,6 +101,16 @@ async fn run() -> Result<()> {
             .await
         }
 
+        Command::Default { action } => handle_default(action, &config_dir),
+
+        Command::Mailto { uri, yes } => {
+            let account = config
+                .find(global_account.as_deref())
+                .context("could not select a mail account")?
+                .clone();
+            mailto_message(&account, &config_dir, &mut config, &uri, yes).await
+        }
+
         Command::Send(args) => {
             let account = config
                 .find(global_account.as_deref())
@@ -147,7 +158,10 @@ async fn run() -> Result<()> {
                 Command::Archive(args) => archive(&account, &password, args, inbox).await,
                 Command::Trash(args) => trash(&account, &password, args, inbox).await,
                 Command::Mark(args) => mark(&account, &password, args, inbox).await,
-                Command::Account { .. } | Command::Send(_) => unreachable!("handled above"),
+                Command::Account { .. }
+                | Command::Send(_)
+                | Command::Mailto { .. }
+                | Command::Default { .. } => unreachable!("handled above"),
             }
         }
     }
@@ -572,6 +586,9 @@ async fn list_messages(
             })
             .unwrap_or(inbox)
     };
+    if !args.unread && !args.starred {
+        return imap::list_recent(account, password, &mailbox, args.limit).await;
+    }
     imap::search_messages(
         account,
         password,
@@ -1131,8 +1148,17 @@ fn split_editor_command(value: &str) -> Result<Vec<String>> {
 }
 
 async fn edit_body() -> Result<String> {
+    edit_body_with("").await
+}
+
+async fn edit_body_with(initial: &str) -> Result<String> {
     let file = EditorFile::create()?;
     let path = file.path.clone();
+    if !initial.is_empty() {
+        tokio::fs::write(&path, initial)
+            .await
+            .with_context(|| format!("could not prepare editor file {}", path.display()))?;
+    }
     let editor = editor_command()?;
     tokio::task::spawn_blocking(move || -> Result<()> {
         let (program, arguments) = editor
@@ -1372,6 +1398,273 @@ fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
 }
 
+struct MailtoRequest {
+    to: String,
+    cc: Option<String>,
+    bcc: Option<String>,
+    subject: String,
+    body: String,
+}
+
+fn parse_mailto(uri: &str) -> Result<MailtoRequest> {
+    let prefix = uri
+        .get(..7)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("mailto:"));
+    if prefix.is_none() {
+        return Err(usage(format!("not a mailto: link: {uri}")));
+    }
+    let rest = &uri[7..];
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+
+    let to = percent_decode(path, false)?;
+    if to.trim().is_empty() {
+        return Err(usage("the mailto: link has no recipient"));
+    }
+
+    let mut cc = None;
+    let mut bcc = None;
+    let mut subject = String::new();
+    let mut body = String::new();
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let value = percent_decode(value, true)?;
+        match key.to_ascii_lowercase().as_str() {
+            "subject" => subject = value,
+            "body" => body = value,
+            "cc" => cc = Some(value),
+            "bcc" => bcc = Some(value),
+            _ => {}
+        }
+    }
+
+    Ok(MailtoRequest {
+        to,
+        cc,
+        bcc,
+        subject,
+        body,
+    })
+}
+
+fn percent_decode(value: &str, plus_is_space: bool) -> Result<String> {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' => {
+                let hex = bytes
+                    .get(index + 1..index + 3)
+                    .ok_or_else(|| usage(format!("bad percent escape in mailto: {value}")))?;
+                let hex = std::str::from_utf8(hex)
+                    .map_err(|_| usage(format!("bad percent escape in mailto: {value}")))?;
+                let byte = u8::from_str_radix(hex, 16)
+                    .map_err(|_| usage(format!("bad percent escape in mailto: {value}")))?;
+                out.push(byte);
+                index += 3;
+            }
+            b'+' if plus_is_space => {
+                out.push(b' ');
+                index += 1;
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(out).map_err(|_| usage("the mailto: link is not valid UTF-8"))
+}
+
+async fn mailto_message(
+    account: &Account,
+    config_dir: &Path,
+    config: &mut Config,
+    uri: &str,
+    yes: bool,
+) -> Result<()> {
+    let request = parse_mailto(uri)?;
+    validate_addresses(&request.to, "To")?;
+    if let Some(cc) = request.cc.as_deref() {
+        validate_addresses(cc, "Cc")?;
+    }
+    if let Some(bcc) = request.bcc.as_deref() {
+        validate_addresses(bcc, "Bcc")?;
+    }
+
+    let body = edit_body_with(&request.body).await?;
+    if body.trim().is_empty() {
+        bail!("the message body is empty; nothing was sent");
+    }
+
+    if !yes && !confirm_mailto(&request)? {
+        println!("Not sent.");
+        return Ok(());
+    }
+
+    let args = SendArgs {
+        to: request.to,
+        cc: request.cc,
+        bcc: request.bcc,
+        subject: Some(request.subject),
+        body: Some(body),
+        body_file: None,
+        editor: false,
+        html: false,
+        attach: Vec::new(),
+        dry_run: false,
+        format: OutputFormat::Table,
+    };
+    let password = resolve_password(config_dir, config, account)?;
+    send_message(account, Some(password.as_str()), args).await
+}
+
+fn confirm_mailto(request: &MailtoRequest) -> Result<bool> {
+    if !std::io::stdin().is_terminal() {
+        bail!("refusing to send without --yes when stdin is not a terminal");
+    }
+    eprintln!("To:      {}", request.to.trim());
+    if let Some(cc) = request.cc.as_deref().filter(|cc| !cc.trim().is_empty()) {
+        eprintln!("Cc:      {}", cc.trim());
+    }
+    if let Some(bcc) = request.bcc.as_deref().filter(|bcc| !bcc.trim().is_empty()) {
+        eprintln!("Bcc:     {}", bcc.trim());
+    }
+    eprintln!("Subject: {}", request.subject.trim());
+    eprint!("Send this message? [y/N] ");
+    std::io::stderr().flush()?;
+    let mut input = String::new();
+    std::io::stdin().read_line(&mut input)?;
+    Ok(matches!(
+        input.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
+}
+
+fn applications_dir() -> PathBuf {
+    if let Some(path) = env::var_os("XDG_DATA_HOME").filter(|path| !path.is_empty()) {
+        return PathBuf::from(path).join("applications");
+    }
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".local/share/applications")
+}
+
+fn mailto_handler_path() -> PathBuf {
+    applications_dir().join("email-mailto.desktop")
+}
+
+fn mailto_backup_path(config_dir: &Path) -> PathBuf {
+    config_dir.join("mailto-handler")
+}
+
+fn current_mailto_handler() -> Option<String> {
+    let output = std::process::Command::new("xdg-mime")
+        .args(["query", "default", "x-scheme-handler/mailto"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let handler = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!handler.is_empty()).then_some(handler)
+}
+
+fn desktop_quote(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{escaped}\"")
+}
+
+fn mailto_desktop_entry(executable: &Path, with_foot: bool) -> String {
+    let exec = desktop_quote(executable);
+    let (command, terminal) = if with_foot {
+        (format!("foot -e {exec} mailto %u"), false)
+    } else {
+        (format!("{exec} mailto %u"), true)
+    };
+    format!(
+        "[Desktop Entry]\nType=Application\nName=Email\nComment=Compose mail in the terminal\nExec={command}\nTerminal={terminal}\nMimeType=x-scheme-handler/mailto;\nCategories=Network;Email;\nNoDisplay=true\n"
+    )
+}
+
+fn command_in_path(name: &str) -> bool {
+    env::var_os("PATH")
+        .map(|path| env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+        .unwrap_or(false)
+}
+
+fn set_mailto_handler(handler: &str) -> Result<()> {
+    let status = std::process::Command::new("xdg-mime")
+        .args(["default", handler, "x-scheme-handler/mailto"])
+        .status()
+        .context("could not run xdg-mime")?;
+    if !status.success() {
+        bail!("xdg-mime could not set the mailto handler to {handler}");
+    }
+    Ok(())
+}
+
+fn handle_default(action: DefaultAction, config_dir: &Path) -> Result<()> {
+    let ours = "email-mailto.desktop";
+    match action {
+        DefaultAction::On => {
+            let current = current_mailto_handler();
+            if current.as_deref() != Some(ours) {
+                fs::write(
+                    mailto_backup_path(config_dir),
+                    current.clone().unwrap_or_default(),
+                )
+                .context("could not remember the current mailto handler")?;
+            }
+            let executable = env::current_exe().context("could not find the email executable")?;
+            fs::create_dir_all(applications_dir())
+                .context("could not create the applications directory")?;
+            fs::write(
+                mailto_handler_path(),
+                mailto_desktop_entry(&executable, command_in_path("foot")),
+            )
+            .context("could not write the mailto desktop entry")?;
+            set_mailto_handler(ours)?;
+            match current {
+                Some(previous) if previous != ours => {
+                    println!("email is now the mailto handler (was {previous}).")
+                }
+                _ => println!("email is now the mailto handler."),
+            }
+            Ok(())
+        }
+        DefaultAction::Off => {
+            let previous = fs::read_to_string(mailto_backup_path(config_dir))
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if !previous.is_empty() {
+                set_mailto_handler(&previous)?;
+                println!("mailto handler restored to {previous}.");
+            } else {
+                println!(
+                    "No previous mailto handler was saved; choose one in your desktop settings."
+                );
+            }
+            let _ = fs::remove_file(mailto_handler_path());
+            let _ = fs::remove_file(mailto_backup_path(config_dir));
+            Ok(())
+        }
+        DefaultAction::Status => {
+            match current_mailto_handler() {
+                Some(handler) if handler == ours => {
+                    println!("email is the default mailto handler.");
+                }
+                Some(handler) => println!("mailto handler: {handler}"),
+                None => println!("mailto handler: not set"),
+            }
+            Ok(())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1534,5 +1827,29 @@ mod tests {
         assert!(validate_addresses("Alice <alice@example.com>, bob@example.com", "To").is_ok());
         assert!(validate_addresses("not an address", "To").is_err());
         assert!(validate_addresses("", "Cc").is_ok());
+    }
+
+    #[test]
+    fn parses_mailto_links() {
+        let request = parse_mailto(
+            "mailto:alice@example.com?subject=Hello%20world&body=Line%201%0ALine%202&cc=bob%40example.com",
+        )
+        .unwrap();
+        assert_eq!(request.to, "alice@example.com");
+        assert_eq!(request.subject, "Hello world");
+        assert_eq!(request.body, "Line 1\nLine 2");
+        assert_eq!(request.cc.as_deref(), Some("bob@example.com"));
+
+        assert!(parse_mailto("https://example.com").is_err());
+        assert!(parse_mailto("mailto:?subject=x").is_err());
+        assert!(parse_mailto("mailto:a@b.com?subject=%zz").is_err());
+    }
+
+    #[test]
+    fn mailto_desktop_entry_launches_foot() {
+        let entry = mailto_desktop_entry(Path::new("/home/me/.cargo/bin/email"), true);
+        assert!(entry.contains("Exec=foot -e \"/home/me/.cargo/bin/email\" mailto %u"));
+        assert!(entry.contains("Terminal=false"));
+        assert!(entry.contains("MimeType=x-scheme-handler/mailto;"));
     }
 }
