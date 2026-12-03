@@ -19,9 +19,9 @@ flags, moves, and trash with TLS verification on by default. `list` and
 `search` remember the mailbox they used, so follow-up commands use the same one.
 Reading marks a message as seen unless `--no-mark-read` is given. Long message
 text wraps to the terminal width, up to 100 columns, with quoted lines keeping
-their `>` prefix. Output goes to stdout by default. `--pager` opens it in less,
-`--editor` opens it in `$EDITOR`, and `--slow` prints at 1200 characters per
-minute. The three flags are mutually exclusive.
+their `>` prefix. Output goes to stdout by default. `--pager` opens it in less
+and `--slow` prints at 1200 characters per minute. The two flags are mutually
+exclusive.
 
 MIME is parsed locally, including charsets, encoded headers, and attachments.
 Sending and replying go through SMTP, with Bcc used only for the envelope.
@@ -54,7 +54,6 @@ Options:
       --config-dir <DIR>  Configuration directory
       --account <EMAIL>   Account email to use
       --pager             Page output through less
-      --editor            Open output in $EDITOR
       --slow              Print output at 1200 characters per minute
   -h, --help              Print help
   -V, --version           Print version

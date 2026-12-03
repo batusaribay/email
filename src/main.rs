@@ -48,7 +48,7 @@ async fn run() -> Result<()> {
     }
 
     let cli = parse_cli();
-    let mode = match output::Mode::resolve(cli.pager, cli.editor, cli.slow) {
+    let mode = match output::Mode::resolve(cli.pager, cli.slow) {
         Ok(mode) => mode,
         Err(error) => {
             eprintln!("error: {error}");
@@ -1449,7 +1449,7 @@ mod tests {
     fn output_modes_conflict() {
         use clap::Parser;
 
-        assert!(Cli::try_parse_from(["email", "--pager", "--editor", "list"]).is_err());
+        assert!(Cli::try_parse_from(["email", "--pager", "--slow", "list"]).is_err());
         assert!(Cli::try_parse_from(["email", "--slow", "list"]).is_ok());
         assert!(Cli::try_parse_from(["email", "list"]).is_ok());
     }

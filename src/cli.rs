@@ -27,15 +27,11 @@ pub struct Cli {
     pub account: Option<String>,
 
     /// Page long output through less
-    #[arg(long, global = true, conflicts_with_all = ["editor", "slow"])]
+    #[arg(long, global = true, conflicts_with_all = ["slow"])]
     pub pager: bool,
 
-    /// Open output in $EDITOR
-    #[arg(long, global = true, conflicts_with_all = ["pager", "slow"])]
-    pub editor: bool,
-
     /// Print output at 1200 characters per minute
-    #[arg(long, global = true, conflicts_with_all = ["pager", "editor"])]
+    #[arg(long, global = true, conflicts_with_all = ["pager"])]
     pub slow: bool,
 
     #[command(subcommand)]
