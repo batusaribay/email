@@ -64,9 +64,10 @@ fn write_pager(text: &str) -> io::Result<()> {
     let (program, arguments) = pager_command();
     let mut command = Command::new(&program);
     command.args(&arguments);
-    // `-R` is a less option; other pagers reject it. `$LESS` still applies.
-    if is_less(&program) && !arguments.iter().any(|argument| argument == "-R") {
-        command.arg("-R");
+    // `-R` and `-F` are less options; other pagers reject them. `$LESS` still
+    // applies, and the user's own flags are left alone.
+    if is_less(&program) {
+        command.args(less_flags(&arguments));
     }
 
     let mut child = command.stdin(Stdio::piped()).spawn().map_err(|error| {
@@ -151,6 +152,18 @@ fn is_less(program: &str) -> bool {
     name.eq_ignore_ascii_case("less")
 }
 
+fn less_flags(arguments: &[String]) -> Vec<&'static str> {
+    let mut flags = Vec::new();
+    if !arguments.iter().any(|argument| argument == "-R") {
+        flags.push("-R");
+    }
+    // Quit immediately when the whole output fits one screen.
+    if !arguments.iter().any(|argument| argument == "-F") {
+        flags.push("-F");
+    }
+    flags
+}
+
 fn write_slow(text: &str) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
     for character in text.chars() {
@@ -214,5 +227,14 @@ mod tests {
         assert!(is_less("less.exe"));
         assert!(!is_less("bat"));
         assert!(!is_less("/usr/bin/more"));
+    }
+
+    #[test]
+    fn adds_the_less_flags_without_duplicating_them() {
+        assert_eq!(less_flags(&[]), vec!["-R", "-F"]);
+        assert_eq!(less_flags(&["-X".to_string()]), vec!["-R", "-F"]);
+        assert_eq!(less_flags(&["-F".to_string()]), vec!["-R"]);
+        assert_eq!(less_flags(&["-R".to_string()]), vec!["-F"]);
+        assert!(less_flags(&["-R".to_string(), "-F".to_string()]).is_empty());
     }
 }
