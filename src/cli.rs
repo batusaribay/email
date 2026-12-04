@@ -296,7 +296,7 @@ pub struct SearchArgs {
     #[arg(short = 'm', long, value_name = "MAILBOX")]
     pub mailbox: Option<String>,
 
-    /// Search All Mail instead of the remembered mailbox.
+    /// Search All Mail instead of INBOX.
     #[arg(short = 'a', long, conflicts_with = "mailbox")]
     pub all: bool,
 

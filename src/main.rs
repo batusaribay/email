@@ -562,30 +562,41 @@ fn remember_mailbox(config_dir: &Path, config: &mut Config, account: &Account, m
     }
 }
 
+fn listing_mailbox(
+    requested: Option<String>,
+    all: bool,
+    all_mailbox: &str,
+    prefer_all: bool,
+    inbox: String,
+) -> Result<String> {
+    if all {
+        let all_mailbox = all_mailbox.trim();
+        if all_mailbox.is_empty() {
+            bail!(
+                "this account has no All Mail mailbox configured; set it with `email account add --all-mailbox`"
+            );
+        }
+        return Ok(all_mailbox.to_string());
+    }
+    if let Some(mailbox) = requested {
+        return Ok(mailbox);
+    }
+    if prefer_all {
+        let all_mailbox = all_mailbox.trim();
+        if !all_mailbox.is_empty() {
+            return Ok(all_mailbox.to_string());
+        }
+    }
+    Ok(inbox)
+}
+
 async fn list_messages(
     account: &Account,
     password: &str,
     args: ListArgs,
     inbox: String,
 ) -> Result<imap::SearchResult> {
-    let mailbox = if args.all {
-        let all = account.mailboxes.all.trim();
-        if all.is_empty() {
-            bail!(
-                "this account has no All Mail mailbox configured; set it with `email account add --all-mailbox`"
-            );
-        }
-        all.to_string()
-    } else {
-        args.mailbox
-            .or_else(|| {
-                account
-                    .last_mailbox
-                    .clone()
-                    .filter(|mailbox| !mailbox.is_empty())
-            })
-            .unwrap_or(inbox)
-    };
+    let mailbox = listing_mailbox(args.mailbox, args.all, &account.mailboxes.all, false, inbox)?;
     if !args.unread && !args.starred {
         return imap::list_recent(account, password, &mailbox, args.limit).await;
     }
@@ -611,33 +622,13 @@ async fn search_messages(
 ) -> Result<imap::SearchResult> {
     let query = args.query.join(" ");
     let query = (!query.trim().is_empty()).then_some(query);
-    let mailbox = if args.all {
-        let all = account.mailboxes.all.trim();
-        if all.is_empty() {
-            bail!(
-                "this account has no All Mail mailbox configured; set it with `email account add --all-mailbox`"
-            );
-        }
-        all.to_string()
-    } else {
-        match args.mailbox {
-            Some(mailbox) => mailbox,
-            None => account
-                .last_mailbox
-                .clone()
-                .filter(|mailbox| !mailbox.is_empty())
-                .unwrap_or_else(|| {
-                    if account.is_gmail()
-                        && query.is_some()
-                        && !account.mailboxes.all.trim().is_empty()
-                    {
-                        account.mailboxes.all.clone()
-                    } else {
-                        inbox
-                    }
-                }),
-        }
-    };
+    let mailbox = listing_mailbox(
+        args.mailbox,
+        args.all,
+        &account.mailboxes.all,
+        account.is_gmail() && query.is_some(),
+        inbox,
+    )?;
     imap::search_messages(
         account,
         password,
@@ -1732,6 +1723,49 @@ mod tests {
             reply_recipient("batusaribay@gmail.com", "", "", "batusaribay@gmail.com"),
             "batusaribay@gmail.com"
         );
+    }
+
+    #[test]
+    fn listings_start_from_inbox_instead_of_the_last_mailbox() {
+        assert_eq!(
+            listing_mailbox(None, false, "[Gmail]/All Mail", false, "INBOX".to_string()).unwrap(),
+            "INBOX"
+        );
+        assert_eq!(
+            listing_mailbox(
+                Some("Sent".to_string()),
+                false,
+                "[Gmail]/All Mail",
+                false,
+                "INBOX".to_string()
+            )
+            .unwrap(),
+            "Sent"
+        );
+        assert_eq!(
+            listing_mailbox(None, false, "[Gmail]/All Mail", true, "INBOX".to_string()).unwrap(),
+            "[Gmail]/All Mail"
+        );
+        assert_eq!(
+            listing_mailbox(None, false, "", true, "INBOX".to_string()).unwrap(),
+            "INBOX"
+        );
+        assert_eq!(
+            listing_mailbox(
+                Some("Sent".to_string()),
+                false,
+                "[Gmail]/All Mail",
+                true,
+                "INBOX".to_string()
+            )
+            .unwrap(),
+            "Sent"
+        );
+        assert_eq!(
+            listing_mailbox(None, true, "[Gmail]/All Mail", false, "INBOX".to_string()).unwrap(),
+            "[Gmail]/All Mail"
+        );
+        assert!(listing_mailbox(None, true, "", false, "INBOX".to_string()).is_err());
     }
 
     #[test]

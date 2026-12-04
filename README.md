@@ -15,8 +15,10 @@ from a terminal, a pipe, or an agent without a browser.
 Accounts live in `~/.config/email/config.toml`, while passwords live in the
 operating system's keyring. Existing `config.json` files are migrated
 automatically. IMAP handles listing, searching, reading, folders,
-flags, moves, and trash with TLS verification on by default. `list` and
-`search` remember the mailbox they used, so follow-up commands use the same one.
+flags, moves, and trash with TLS verification on by default. `list` starts
+from INBOX, and `search` starts from INBOX or All Mail for Gmail queries;
+both remember the mailbox they used, so follow-up commands such as `read` and
+`mark` use the same one.
 Reading marks a message as seen unless `--no-mark-read` is given. Long message
 text wraps to the terminal width, up to 100 columns, with quoted lines keeping
 their `>` prefix. Output goes to stdout by default. `--pager` uses `$PAGER`, or
