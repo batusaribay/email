@@ -12,8 +12,9 @@ from a terminal, a pipe, or an agent without a browser.
 
 ## How it works
 
-Accounts live in `~/.config/email/config.toml`, while passwords live in the
-operating system's keyring. Existing `config.json` files are migrated
+Accounts live in `~/.config/email/config.toml`, while passwords come from
+`EMAIL_PASSWORD`, the operating system's keyring, or a prompt; Gmail needs an
+app password. Existing `config.json` files are migrated
 automatically. IMAP handles listing, searching, reading, folders,
 flags, moves, and trash with TLS verification on by default. `list` starts
 from INBOX, and `search` starts from INBOX or All Mail for Gmail queries;
@@ -30,6 +31,9 @@ Sending and replying go through SMTP, with Bcc used only for the envelope.
 Provider presets cover common hosts and folders, and Gmail's localized folders
 are discovered through IMAP special-use flags. Every listing and message
 command can print JSON with `--format json`.
+
+`email default on` registers the CLI as the XDG mailto handler, and
+`email mailto` parses a link into the editor with the body prefilled.
 
 ## Usage
 
@@ -73,32 +77,17 @@ email send --to alice@example.com -s 'Hello' -b 'From the terminal.'
 email send --to alice@example.com -s 'Hello' --editor
 ```
 
-## Notes
-
-`email default on` writes `~/.local/share/applications/email-mailto.desktop`
-and sets the XDG `x-scheme-handler/mailto` association, so browser mailto links
-open this CLI in foot; `email default off` restores the previous handler, and
-`email default status` prints the current one. `email mailto <uri>` parses to,
-cc, bcc, subject, and the percent-encoded body, opens the editor with the body
-prefilled, and sends after confirmation; `--yes` skips the prompt.
-
-Gmail requires an app password, not the account password. Multiple UIDs can be
-passed with spaces or commas, and `--editor` opens `$VISUAL` or `$EDITOR` for a
-multiline body.
-
-Passwords come from `EMAIL_PASSWORD`, then the OS keyring, then a prompt on a
-TTY. If the keyring is unavailable, the prompt is used and the password is not
-stored. Usage mistakes exit 2; runtime failures exit 1.
-
-`--all` lists or searches the account's All Mail mailbox. On Gmail that includes
-received, sent, and archived mail, but not Spam or Trash. It conflicts with
-`--mailbox`.
-
 ## Config
 
-Accounts are stored in `~/.config/email/config.toml`, or
-`%APPDATA%\email\config.toml` on Windows. Manage them with `email account`;
-passwords stay in the OS keyring.
+**Path:** `~/.config/email/config.toml`
+
+```toml
+[[accounts]]
+email = "you@example.com"
+preset = "gmail"
+imap = { host = "imap.gmail.com", port = 993, tls = "tls" }
+smtp = { host = "smtp.gmail.com", port = 465, tls = "tls" }
+```
 
 ## Installation
 
