@@ -77,6 +77,7 @@ pub fn print_message(
     html: bool,
     headers_only: bool,
     mode: output::Mode,
+    wrap: bool,
 ) -> Result<()> {
     match format {
         OutputFormat::Json => print_json(message),
@@ -103,6 +104,7 @@ pub fn print_message(
                 headers_only,
                 body_width(),
                 current(),
+                wrap,
             )?;
             let text = String::from_utf8_lossy(&buffer);
             output::write(&text, mode)?;
@@ -118,6 +120,7 @@ fn write_message_text(
     headers_only: bool,
     width: usize,
     theme: Theme,
+    wrap: bool,
 ) -> io::Result<()> {
     if !message.from.is_empty() {
         writeln!(
@@ -197,7 +200,7 @@ fn write_message_text(
     if body.trim().is_empty() {
         writeln!(out, "{}", current().paint(Role::Muted, "(no body)"))?;
     } else {
-        let body = wrap_body(&body, width);
+        let body = if wrap { wrap_body(&body, width) } else { body };
         out.write_all(body.as_bytes())?;
         if !body.ends_with('\n') {
             writeln!(out)?;
@@ -215,6 +218,7 @@ pub fn speak_message(message: &ParsedMessage) -> Result<()> {
         true,
         SPEECH_WIDTH,
         Theme::plain(),
+        true,
     )?;
     let mut text = String::from_utf8_lossy(&buffer).into_owned();
     text.push_str(&joined_body(&sanitize_text(&message.body_text)));

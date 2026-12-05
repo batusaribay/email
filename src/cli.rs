@@ -18,7 +18,7 @@ use crate::config::TlsMode;
     propagate_version = true
 )]
 pub struct Cli {
-    /// Account email to use (defaults to the configured default account).
+    /// Account email to use
     #[arg(long, global = true, value_name = "EMAIL")]
     pub account: Option<String>,
 
@@ -29,6 +29,10 @@ pub struct Cli {
     /// Print output at 1200 characters per minute
     #[arg(long, global = true, conflicts_with_all = ["pager"])]
     pub slow: bool,
+
+    /// Do not wrap prose to the terminal width
+    #[arg(long, global = true)]
+    pub no_wrap: bool,
 
     #[command(subcommand)]
     pub command: Command,

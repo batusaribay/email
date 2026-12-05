@@ -86,6 +86,7 @@ async fn run() -> Result<()> {
     if migrate_legacy_config(&config_dir, &config)? {
         eprintln!("Moved the account configuration to config.toml.");
     }
+    let wrap = !cli.no_wrap && config.wrap.unwrap_or(true);
     let global_account = cli.account.clone();
 
     match cli.command {
@@ -143,7 +144,9 @@ async fn run() -> Result<()> {
                     remember_mailbox(&config_dir, &mut config, &account, &page.mailbox);
                     render::print_page(&page.mailbox, &page.messages, format, mode)
                 }
-                Command::Read(args) => read_message(&account, &password, args, inbox, mode).await,
+                Command::Read(args) => {
+                    read_message(&account, &password, args, inbox, mode, wrap).await
+                }
                 Command::Reply(args) => reply_message(&account, &password, args, inbox).await,
                 Command::Forward(args) => forward_messages(&account, &password, args, inbox).await,
                 Command::Attachments(args) => {
@@ -653,6 +656,7 @@ async fn read_message(
     args: ReadArgs,
     inbox: String,
     mode: output::Mode,
+    wrap: bool,
 ) -> Result<()> {
     if args.speak {
         if args.format != ReadFormat::Text || args.html || args.headers_only {
@@ -679,6 +683,7 @@ async fn read_message(
         args.html,
         args.headers_only,
         mode,
+        wrap,
     )?;
     if args.speak {
         render::speak_message(&message)?;

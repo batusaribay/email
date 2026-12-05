@@ -22,7 +22,8 @@ both remember the mailbox they used, so follow-up commands such as `read` and
 `mark` use the same one.
 Reading marks a message as seen unless `--no-mark-read` is given. Long message
 text wraps to the terminal width, up to 100 columns, with quoted lines keeping
-their `>` prefix. Output goes to stdout by default. `--pager` uses `$PAGER`, or
+their `>` prefix; `--no-wrap` keeps the body as authored. Output goes to stdout
+by default. `--pager` uses `$PAGER`, or
 less when it is unset, and `--slow` prints at 1200 characters per minute. The
 two flags are mutually exclusive. On `read`, `--speak` reads the message body
 aloud through a local Piper voice (`en_GB-jenny_dioco-medium` by default); it
@@ -65,6 +66,7 @@ Options:
       --account <EMAIL>  Account email to use
       --pager            Page output through $PAGER, or less
       --slow             Print output at 1200 characters per minute
+      --no-wrap          Do not wrap prose to the terminal width
   -h, --help             Print help
   -V, --version          Print version
 ```
@@ -85,6 +87,9 @@ email send --to alice@example.com -s 'Hello' --editor
 `~/.config/email/config.toml`
 
 ```toml
+# Set to false to keep message bodies on one line.
+# wrap = false
+
 [[accounts]]
 email = "you@example.com"
 preset = "gmail"

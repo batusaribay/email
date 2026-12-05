@@ -147,6 +147,8 @@ impl Account {
 pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<bool>,
     #[serde(default)]
     pub accounts: Vec<Account>,
 }
@@ -393,6 +395,12 @@ fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
     use crate::presets::Preset;
+
+    #[test]
+    fn reads_the_wrap_setting() {
+        let config: Config = toml::from_str("wrap = false").unwrap();
+        assert_eq!(config.wrap, Some(false));
+    }
 
     fn account(email: &str) -> Account {
         let defaults = Preset::detect(email).defaults();
