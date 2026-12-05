@@ -24,7 +24,10 @@ Reading marks a message as seen unless `--no-mark-read` is given. Long message
 text wraps to the terminal width, up to 100 columns, with quoted lines keeping
 their `>` prefix. Output goes to stdout by default. `--pager` uses `$PAGER`, or
 less when it is unset, and `--slow` prints at 1200 characters per minute. The
-two flags are mutually exclusive.
+two flags are mutually exclusive. On `read`, `--speak` reads the message body
+aloud through a local Piper voice (`en_GB-jenny_dioco-medium` by default); it
+works only with the plain text body and cannot be combined with `--format
+json`, `--format raw`, `--html`, `--headers-only`, `--pager`, or `--slow`.
 
 MIME is parsed locally, including charsets, encoded headers, and attachments.
 Sending and replying go through SMTP, with Bcc used only for the envelope.
@@ -59,12 +62,11 @@ Commands:
   default      Make email the system mailto: handler
 
 Options:
-      --config-dir <DIR>  Configuration directory
-      --account <EMAIL>   Account email to use
-      --pager             Page output through $PAGER, or less
-      --slow              Print output at 1200 characters per minute
-  -h, --help              Print help
-  -V, --version           Print version
+      --account <EMAIL>  Account email to use
+      --pager            Page output through $PAGER, or less
+      --slow             Print output at 1200 characters per minute
+  -h, --help             Print help
+  -V, --version          Print version
 ```
 
 ```bash
@@ -73,13 +75,14 @@ email list --all
 email search 'from:alice has:attachment'
 email search --all "invoice"
 email read 4821 --format json
+email read 4821 --speak
 email send --to alice@example.com -s 'Hello' -b 'From the terminal.'
 email send --to alice@example.com -s 'Hello' --editor
 ```
 
 ## Config
 
-**Path:** `~/.config/email/config.toml`
+`~/.config/email/config.toml`
 
 ```toml
 [[accounts]]
@@ -93,7 +96,9 @@ smtp = { host = "smtp.gmail.com", port = 465, tls = "tls" }
 
 **Requirements:** Rust 1.88+, `git`, a C toolchain, OpenSSL, and an unlocked
 Secret Service, KWallet, Keychain, or Credential Manager for password storage.
-The mailto handler needs `xdg-mime` and foot on Linux.
+`--speak` also needs
+[Piper 1.9+ with an English voice](https://github.com/batusaribay/tools#speech-setup).
+The mailto handler needs `xdg-mime` on Linux.
 
 ```bash
 cargo install --git https://github.com/batusaribay/email.git --locked

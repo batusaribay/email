@@ -1,9 +1,9 @@
 use std::process::{Command, Output, Stdio};
 
-fn email(args: &[&str], config_dir: &std::path::Path) -> Output {
+fn email(args: &[&str], config_home: &std::path::Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_email"))
         .args(args)
-        .env("EMAIL_CONFIG_DIR", config_dir)
+        .env("XDG_CONFIG_HOME", config_home)
         .stdin(Stdio::null())
         .output()
         .expect("failed to run email")

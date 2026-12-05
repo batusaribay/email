@@ -18,12 +18,8 @@ use crate::config::TlsMode;
     propagate_version = true
 )]
 pub struct Cli {
-    /// Configuration directory (defaults to $XDG_CONFIG_HOME/email).
-    #[arg(long, global = true, env = "EMAIL_CONFIG_DIR", value_name = "DIR")]
-    pub config_dir: Option<PathBuf>,
-
     /// Account email to use (defaults to the configured default account).
-    #[arg(long, global = true, env = "EMAIL_ACCOUNT", value_name = "EMAIL")]
+    #[arg(long, global = true, value_name = "EMAIL")]
     pub account: Option<String>,
 
     /// Page output through $PAGER, or less
@@ -343,6 +339,10 @@ pub struct ReadArgs {
     /// Print only the headers and attachment list (text mode).
     #[arg(long)]
     pub headers_only: bool,
+
+    /// Read the message body aloud with Piper.
+    #[arg(long)]
+    pub speak: bool,
 
     /// Do not mark the message as read after displaying it.
     #[arg(long)]

@@ -33,21 +33,17 @@ pub fn current() -> Theme {
 
 impl Theme {
     fn from_env() -> Self {
-        let clicolor = env::var("CLICOLOR").ok();
-        let force = env::var("CLICOLOR_FORCE").ok();
         let term = env::var("TERM").ok();
         Self {
             enabled: color_enabled(
                 env::var_os("NO_COLOR").is_some(),
-                clicolor.as_deref(),
-                force.as_deref(),
                 term.as_deref(),
                 std::io::stdout().is_terminal(),
             ),
         }
     }
 
-    const fn plain() -> Self {
+    pub const fn plain() -> Self {
         Self { enabled: false }
     }
 
@@ -66,20 +62,8 @@ impl Theme {
     }
 }
 
-fn color_enabled(
-    no_color: bool,
-    clicolor: Option<&str>,
-    force: Option<&str>,
-    term: Option<&str>,
-    tty: bool,
-) -> bool {
-    if no_color {
-        return false;
-    }
-    if force.is_some_and(|value| !value.is_empty() && value != "0") {
-        return true;
-    }
-    if clicolor == Some("0") || term == Some("dumb") {
+fn color_enabled(no_color: bool, term: Option<&str>, tty: bool) -> bool {
+    if no_color || term == Some("dumb") {
         return false;
     }
     tty
@@ -91,17 +75,9 @@ mod tests {
 
     #[test]
     fn auto_respects_the_environment() {
-        assert!(color_enabled(false, None, None, Some("xterm"), true));
-        assert!(!color_enabled(false, None, None, Some("xterm"), false));
-        assert!(!color_enabled(true, None, None, Some("xterm"), true));
-        assert!(!color_enabled(false, Some("0"), None, Some("xterm"), true));
-        assert!(!color_enabled(false, None, None, Some("dumb"), true));
-        assert!(color_enabled(
-            false,
-            Some("0"),
-            Some("1"),
-            Some("dumb"),
-            false
-        ));
+        assert!(color_enabled(false, Some("xterm"), true));
+        assert!(!color_enabled(false, Some("xterm"), false));
+        assert!(!color_enabled(true, Some("xterm"), true));
+        assert!(!color_enabled(false, Some("dumb"), true));
     }
 }

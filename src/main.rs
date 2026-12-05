@@ -3,7 +3,6 @@ mod config;
 mod imap;
 mod mime;
 mod model;
-mod output;
 mod presets;
 mod render;
 mod secrets;
@@ -81,7 +80,7 @@ async fn run() -> Result<()> {
         std::process::exit(2);
     }
     crate::theme::init(mode.decorated());
-    let config_dir = resolve_config_dir(cli.config_dir.as_deref())?;
+    let config_dir = resolve_config_dir()?;
     let mut config = load_config(&config_dir)?;
     migrate_legacy_passwords(&config_dir, &mut config)?;
     if migrate_legacy_config(&config_dir, &config)? {
@@ -655,6 +654,14 @@ async fn read_message(
     inbox: String,
     mode: output::Mode,
 ) -> Result<()> {
+    if args.speak {
+        if args.format != ReadFormat::Text || args.html || args.headers_only {
+            return Err(usage("--speak only reads the plain text body"));
+        }
+        if mode != output::Mode::Stdout {
+            return Err(usage("--speak cannot be combined with --pager or --slow"));
+        }
+    }
     let mailbox = args
         .mailbox
         .or_else(|| account.last_mailbox.clone())
@@ -672,7 +679,11 @@ async fn read_message(
         args.html,
         args.headers_only,
         mode,
-    )
+    )?;
+    if args.speak {
+        render::speak_message(&message)?;
+    }
+    Ok(())
 }
 
 async fn send_message(account: &Account, password: Option<&str>, args: SendArgs) -> Result<()> {

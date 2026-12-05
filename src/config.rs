@@ -223,13 +223,7 @@ impl Config {
     }
 }
 
-pub fn resolve_config_dir(explicit: Option<&Path>) -> Result<PathBuf> {
-    if let Some(path) = explicit {
-        return Ok(expand_tilde(path));
-    }
-    if let Some(path) = env::var_os("EMAIL_CONFIG_DIR") {
-        return Ok(expand_tilde(&PathBuf::from(path)));
-    }
+pub fn resolve_config_dir() -> Result<PathBuf> {
     if let Some(path) = env::var_os("XDG_CONFIG_HOME")
         && !path.is_empty()
     {
@@ -244,7 +238,7 @@ pub fn resolve_config_dir(explicit: Option<&Path>) -> Result<PathBuf> {
     if let Some(home) = home_dir() {
         return Ok(home.join(".config").join(APP_DIR_NAME));
     }
-    bail!("could not determine a configuration directory; pass --config-dir DIR")
+    bail!("could not determine a configuration directory")
 }
 
 fn home_dir() -> Option<PathBuf> {

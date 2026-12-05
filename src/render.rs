@@ -7,8 +7,9 @@ use crate::cli::OutputFormat;
 use crate::config::{Account, Config, Mailboxes};
 use crate::imap::TestResult;
 use crate::model::{Attachment, Folder, MessageSummary, ParsedMessage, SendResult};
-use crate::output;
-use crate::theme::{Role, current};
+use crate::theme::{Role, Theme, current};
+
+const SPEECH_WIDTH: usize = 1_000_000;
 
 pub fn print_page(
     mailbox: &str,
@@ -95,7 +96,14 @@ pub fn print_message(
         }
         OutputFormat::Table => {
             let mut buffer = Vec::new();
-            write_message_text(&mut buffer, message, html, headers_only, body_width())?;
+            write_message_text(
+                &mut buffer,
+                message,
+                html,
+                headers_only,
+                body_width(),
+                current(),
+            )?;
             let text = String::from_utf8_lossy(&buffer);
             output::write(&text, mode)?;
             Ok(())
@@ -109,8 +117,8 @@ fn write_message_text(
     html: bool,
     headers_only: bool,
     width: usize,
+    theme: Theme,
 ) -> io::Result<()> {
-    let theme = current();
     if !message.from.is_empty() {
         writeln!(
             out,
@@ -196,6 +204,58 @@ fn write_message_text(
         }
     }
     Ok(())
+}
+
+pub fn speak_message(message: &ParsedMessage) -> Result<()> {
+    let mut buffer = Vec::new();
+    write_message_text(
+        &mut buffer,
+        message,
+        false,
+        true,
+        SPEECH_WIDTH,
+        Theme::plain(),
+    )?;
+    let mut text = String::from_utf8_lossy(&buffer).into_owned();
+    text.push_str(&joined_body(&sanitize_text(&message.body_text)));
+    speak::say(&text).map_err(anyhow::Error::msg)
+}
+
+/// Mail arrives hard-wrapped. Joining the lines inside a paragraph keeps Piper
+/// from pausing at every visual break, while quotes and indented blocks keep
+/// their own line structure.
+fn joined_body(text: &str) -> String {
+    let mut out = String::new();
+    let mut current = String::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if !current.is_empty() {
+                out.push_str(&current);
+                out.push('\n');
+                current.clear();
+            }
+            out.push('\n');
+        } else if line.starts_with('>') || line.starts_with('\t') || line.starts_with("    ") {
+            if !current.is_empty() {
+                out.push_str(&current);
+                out.push('\n');
+                current.clear();
+            }
+            out.push_str(line);
+            out.push('\n');
+        } else {
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(trimmed);
+        }
+    }
+    if !current.is_empty() {
+        out.push_str(&current);
+        out.push('\n');
+    }
+    out
 }
 
 const DEFAULT_WIDTH: usize = 80;
@@ -734,5 +794,17 @@ mod tests {
 
         let url = "https://example.com/a/very/long/path";
         assert_eq!(wrap_body(url, 10), url);
+    }
+
+    #[test]
+    fn joins_hard_wrapped_body_lines_for_speech() {
+        assert_eq!(
+            joined_body("The message was hard\nwrapped by the sender.\n\nSecond paragraph.\n"),
+            "The message was hard wrapped by the sender.\n\nSecond paragraph.\n"
+        );
+        assert_eq!(
+            joined_body("> quoted line\n> continues\n"),
+            "> quoted line\n> continues\n"
+        );
     }
 }
