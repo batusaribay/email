@@ -1393,7 +1393,7 @@ dependencies = [
 [[package]]
 name = "output"
 version = "0.2.0"
-source = "git+https://github.com/batusaribay/tools#07fdf7b9f9c4544267d30c5a383f2889a9e08058"
+source = "git+https://github.com/batusaribay/tools#77c69f9c2d0c5b294d61ee3cd00a123c45ea0edf"
 
 [[package]]
 name = "parking"
@@ -1829,8 +1829,8 @@ dependencies = [
 
 [[package]]
 name = "speak"
-version = "0.1.1"
-source = "git+https://github.com/batusaribay/tools#07fdf7b9f9c4544267d30c5a383f2889a9e08058"
+version = "0.1.2"
+source = "git+https://github.com/batusaribay/tools#77c69f9c2d0c5b294d61ee3cd00a123c45ea0edf"
 dependencies = [
  "ctrlc",
  "nix",
@@ -1922,7 +1922,7 @@ dependencies = [
 [[package]]
 name = "theme"
 version = "0.1.0"
-source = "git+https://github.com/batusaribay/tools#07fdf7b9f9c4544267d30c5a383f2889a9e08058"
+source = "git+https://github.com/batusaribay/tools#77c69f9c2d0c5b294d61ee3cd00a123c45ea0edf"
 
 [[package]]
 name = "tinystr"
