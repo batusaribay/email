@@ -1391,8 +1391,8 @@ dependencies = [
 
 [[package]]
 name = "output"
-version = "0.1.0"
-source = "git+https://github.com/batusaribay/tools#71245acce99d210febfca28f979f1e87eb38a573"
+version = "0.1.1"
+source = "git+https://github.com/batusaribay/tools#66273be14acf5405e5e677881400eee2dfbb5581"
 
 [[package]]
 name = "parking"
@@ -1829,7 +1829,7 @@ dependencies = [
 [[package]]
 name = "speak"
 version = "0.1.0"
-source = "git+https://github.com/batusaribay/tools#71245acce99d210febfca28f979f1e87eb38a573"
+source = "git+https://github.com/batusaribay/tools#66273be14acf5405e5e677881400eee2dfbb5581"
 dependencies = [
  "ctrlc",
  "nix",
