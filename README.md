@@ -23,12 +23,12 @@ both remember the mailbox they used, so follow-up commands such as `read` and
 Reading marks a message as seen unless `--no-mark-read` is given. Long message
 text wraps to the terminal width, up to 100 columns, with quoted lines keeping
 their `>` prefix; `--no-wrap` keeps the body as authored. Output goes to stdout
-by default. `--pager` uses `$PAGER`, or
-less when it is unset, and `--slow` prints at 1200 characters per minute. The
-two flags are mutually exclusive. On `read`, `--speak` reads the message body
-aloud through a local Piper voice (`en_GB-jenny_dioco-medium` by default); it
-works only with the plain text body and cannot be combined with `--format
-json`, `--format raw`, `--html`, `--headers-only`, `--pager`, or `--slow`.
+by default. On a terminal it opens in `$PAGER`, or less when it is unset;
+`--no-pager` keeps stdout plain, and `NO_PAGER` disables paging for a session.
+`--slow` prints at 1200 characters per minute. On `read`, `--speak` reads the
+message body aloud through a local Piper voice (`en_GB-jenny_dioco-medium` by
+default); it works only with the plain text body and cannot be combined with
+`--format json`, `--format raw`, `--html`, `--headers-only`, or `--slow`.
 
 MIME is parsed locally, including charsets, encoded headers, and attachments.
 Sending and replying go through SMTP, with Bcc used only for the envelope.
@@ -64,7 +64,7 @@ Commands:
 
 Options:
       --account <EMAIL>  Account email to use
-      --pager            Page output through $PAGER, or less
+      --no-pager         Print to stdout instead of the pager
       --slow             Print output at 1200 characters per minute
       --no-wrap          Do not wrap prose to the terminal width
   -h, --help             Print help

@@ -324,6 +324,11 @@ pub fn migrate_legacy_config(dir: &Path, config: &Config) -> Result<bool> {
             "warning: leaving {} in place because a password could not be moved to the OS keyring",
             legacy.display()
         );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&legacy, fs::Permissions::from_mode(0o600));
+        }
         return Ok(false);
     }
     save_config(dir, config)?;
@@ -332,7 +337,7 @@ pub fn migrate_legacy_config(dir: &Path, config: &Config) -> Result<bool> {
     Ok(true)
 }
 
-fn ensure_config_dir(dir: &Path) -> Result<()> {
+pub fn ensure_config_dir(dir: &Path) -> Result<()> {
     fs::create_dir_all(dir)
         .with_context(|| format!("could not create config directory {}", dir.display()))?;
     #[cfg(unix)]

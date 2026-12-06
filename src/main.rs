@@ -12,7 +12,7 @@ mod theme;
 use std::collections::HashSet;
 use std::env;
 use std::fs;
-use std::io::{IsTerminal, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -68,17 +68,7 @@ async fn run() -> Result<()> {
     }
 
     let cli = parse_cli();
-    let mode = match output::Mode::resolve(cli.pager, cli.slow) {
-        Ok(mode) => mode,
-        Err(error) => {
-            eprintln!("error: {error}");
-            std::process::exit(2);
-        }
-    };
-    if let Err(error) = output::require_terminal(mode) {
-        eprintln!("error: {error}");
-        std::process::exit(2);
-    }
+    let mode = output::Mode::resolve(cli.no_pager, cli.slow);
     crate::theme::init(mode.decorated());
     let config_dir = resolve_config_dir()?;
     let mut config = load_config(&config_dir)?;
@@ -662,10 +652,16 @@ async fn read_message(
         if args.format != ReadFormat::Text || args.html || args.headers_only {
             return Err(usage("--speak only reads the plain text body"));
         }
-        if mode != output::Mode::Stdout {
-            return Err(usage("--speak cannot be combined with --pager or --slow"));
+        if mode == output::Mode::Slow {
+            return Err(usage("--speak cannot be combined with --slow"));
         }
     }
+    // The page the pager would hold is exactly what gets spoken, so keep it plain.
+    let mode = if args.speak {
+        output::Mode::Stdout
+    } else {
+        mode
+    };
     let mailbox = args
         .mailbox
         .or_else(|| account.last_mailbox.clone())
@@ -673,6 +669,12 @@ async fn read_message(
     if args.format == ReadFormat::Raw {
         let bytes =
             imap::fetch_raw(account, password, &mailbox, args.uid, !args.no_mark_read).await?;
+        // Raw MIME can carry escape sequences; keep them for pipes and files,
+        // but never let them drive a terminal.
+        if io::stdout().is_terminal() {
+            let text = String::from_utf8_lossy(&bytes);
+            return write_stdout(render::sanitize_text(&text).as_bytes());
+        }
         return write_stdout(&bytes);
     }
     let message =
@@ -1635,6 +1637,7 @@ fn handle_default(action: DefaultAction, config_dir: &Path) -> Result<()> {
         DefaultAction::On => {
             let current = current_mailto_handler();
             if current.as_deref() != Some(ours) {
+                config::ensure_config_dir(config_dir)?;
                 fs::write(
                     mailto_backup_path(config_dir),
                     current.clone().unwrap_or_default(),
@@ -1894,10 +1897,10 @@ mod tests {
     }
 
     #[test]
-    fn output_modes_conflict() {
+    fn no_pager_and_slow_are_compatible() {
         use clap::Parser;
 
-        assert!(Cli::try_parse_from(["email", "--pager", "--slow", "list"]).is_err());
+        assert!(Cli::try_parse_from(["email", "--no-pager", "--slow", "list"]).is_ok());
         assert!(Cli::try_parse_from(["email", "--slow", "list"]).is_ok());
         assert!(Cli::try_parse_from(["email", "list"]).is_ok());
     }

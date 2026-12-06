@@ -63,10 +63,10 @@ fn unknown_presets_exit_2() {
 }
 
 #[test]
-fn pager_requires_a_terminal() {
-    let dir = temp_dir("pager");
-    let out = email(&["--pager", "list"], &dir);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("needs a terminal"));
+fn no_pager_is_accepted() {
+    let dir = temp_dir("no-pager");
+    let out = email(&["--no-pager", "list"], &dir);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("unexpected argument"), "{stderr}");
     std::fs::remove_dir_all(dir).unwrap();
 }

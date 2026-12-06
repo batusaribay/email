@@ -488,8 +488,12 @@ fn remove_block(lower: &str, original: &str, tag: &str) -> String {
         if let Some(relative_end) = lower[start..].find(&close) {
             cursor = start + relative_end + close.len();
         } else {
-            cursor = original.len();
-            break;
+            // A missing closing tag is common in truncated mail. Drop only the
+            // opening tag instead of swallowing the readable text after it.
+            cursor = lower[start..]
+                .find('>')
+                .map(|end| start + end + 1)
+                .unwrap_or(original.len());
         }
     }
     output.push_str(&original[cursor..]);

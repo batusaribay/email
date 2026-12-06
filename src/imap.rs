@@ -494,8 +494,14 @@ impl ImapSession {
                 Self::Tls(session)
             }
             TlsMode::Starttls => {
-                let client = imap::connect_starttls((host, port), host, &tls)
-                    .with_context(|| format!("could not connect to IMAP {host}:{port}"))?;
+                let tcp = connect_tcp(host, port)?;
+                let mut client = imap::Client::new(tcp);
+                client
+                    .read_greeting()
+                    .map_err(|error| imap_error("IMAP greeting", error))?;
+                let client = client
+                    .secure(host, &tls)
+                    .map_err(|error| imap_error("STARTTLS", error))?;
                 let session = client
                     .login(account.username(), password)
                     .map_err(|(error, _)| login_error(error, account))?;

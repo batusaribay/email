@@ -22,12 +22,12 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "EMAIL")]
     pub account: Option<String>,
 
-    /// Page output through $PAGER, or less
-    #[arg(long, global = true, conflicts_with_all = ["slow"])]
-    pub pager: bool,
+    /// Print to stdout instead of opening the pager
+    #[arg(long, global = true)]
+    pub no_pager: bool,
 
     /// Print output at 1200 characters per minute
-    #[arg(long, global = true, conflicts_with_all = ["pager"])]
+    #[arg(long, global = true)]
     pub slow: bool,
 
     /// Do not wrap prose to the terminal width

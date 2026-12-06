@@ -1,6 +1,6 @@
 [package]
 name = "email"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.88"
 description = "A Rust CLI for email over IMAP and SMTP"
@@ -23,6 +23,7 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "s
 mail-parser = { version = "0.11", features = ["full_encoding"] }
 native-tls = "0.2"
 output = { git = "https://github.com/batusaribay/tools" }
+theme = { git = "https://github.com/batusaribay/tools" }
 percent-encoding = "2"
 rand = "0.8"
 rpassword = "7"

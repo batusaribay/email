@@ -741,7 +741,7 @@ fn cell(value: &str) -> String {
         .collect()
 }
 
-fn sanitize_text(value: &str) -> String {
+pub fn sanitize_text(value: &str) -> String {
     value
         .chars()
         .filter(|character| *character == '\n' || *character == '\t' || !character.is_control())

@@ -1,26 +1,12 @@
-use std::env;
-use std::io::IsTerminal;
 use std::sync::OnceLock;
 
-#[derive(Clone, Copy, Debug)]
-pub struct Theme {
-    enabled: bool,
-}
-
-#[derive(Clone, Copy)]
-pub enum Role {
-    Heading,
-    Bold,
-    Muted,
-    Success,
-    Error,
-}
+pub use theme::{Role, Theme};
 
 static THEME: OnceLock<Theme> = OnceLock::new();
 
 pub fn init(decorated: bool) {
     let theme = if decorated {
-        Theme::from_env()
+        Theme::auto()
     } else {
         Theme::plain()
     };
@@ -29,55 +15,4 @@ pub fn init(decorated: bool) {
 
 pub fn current() -> Theme {
     *THEME.get().unwrap_or(&Theme::plain())
-}
-
-impl Theme {
-    fn from_env() -> Self {
-        let term = env::var("TERM").ok();
-        Self {
-            enabled: color_enabled(
-                env::var_os("NO_COLOR").is_some(),
-                term.as_deref(),
-                std::io::stdout().is_terminal(),
-            ),
-        }
-    }
-
-    pub const fn plain() -> Self {
-        Self { enabled: false }
-    }
-
-    pub fn paint(self, role: Role, text: &str) -> String {
-        if !self.enabled {
-            return text.to_string();
-        }
-        let code = match role {
-            Role::Heading => "1;36",
-            Role::Bold => "1",
-            Role::Muted => "2",
-            Role::Success => "32",
-            Role::Error => "31",
-        };
-        format!("\x1b[{code}m{text}\x1b[0m")
-    }
-}
-
-fn color_enabled(no_color: bool, term: Option<&str>, tty: bool) -> bool {
-    if no_color || term == Some("dumb") {
-        return false;
-    }
-    tty
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn auto_respects_the_environment() {
-        assert!(color_enabled(false, Some("xterm"), true));
-        assert!(!color_enabled(false, Some("xterm"), false));
-        assert!(!color_enabled(true, Some("xterm"), true));
-        assert!(!color_enabled(false, Some("dumb"), true));
-    }
 }
