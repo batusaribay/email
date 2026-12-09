@@ -251,10 +251,10 @@ async fn handle_account(
         AccountCommand::Password { email } => {
             let selected_account =
                 select_account(config, email.as_deref().or(global_account))?.clone();
-            let password = clean_password(
+            let password = require_password(
                 &prompt_password(&selected_account.email)?,
                 selected_account.is_gmail(),
-            );
+            )?;
             secrets::store_password(&selected_account.email, &password)?;
             let selected = selected_account.email;
             if let Some(account) = config.find_mut(&selected) {
@@ -332,6 +332,9 @@ fn add_account(config_dir: &Path, config: &mut Config, args: AddAccountArgs) -> 
     });
     let imap_host = args.imap_host.unwrap_or_else(|| defaults.imap.host.clone());
     let smtp_host = args.smtp_host.unwrap_or_else(|| defaults.smtp.host.clone());
+    if imap_port == 0 || smtp_port == 0 {
+        return Err(usage("IMAP and SMTP ports must be between 1 and 65535"));
+    }
     if imap_host.trim().is_empty() || smtp_host.trim().is_empty() {
         return Err(usage(
             "custom accounts need --imap-host and --smtp-host (or choose a known --preset)",
@@ -368,26 +371,22 @@ fn add_account(config_dir: &Path, config: &mut Config, args: AddAccountArgs) -> 
         std::io::stdin()
             .read_line(&mut value)
             .context("could not read password from stdin")?;
-        Some(clean_password(&value, preset == Preset::Gmail))
+        Some(require_password(&value, preset == Preset::Gmail)?)
     } else if let Ok(value) = env::var("EMAIL_PASSWORD") {
         if value.is_empty() {
-            Some(clean_password(
+            Some(require_password(
                 &prompt_password(&email)?,
                 preset == Preset::Gmail,
-            ))
+            )?)
         } else {
-            Some(clean_password(&value, preset == Preset::Gmail))
+            Some(require_password(&value, preset == Preset::Gmail)?)
         }
     } else {
-        Some(clean_password(
+        Some(require_password(
             &prompt_password(&email)?,
             preset == Preset::Gmail,
-        ))
+        )?)
     };
-    if password.as_deref().is_some_and(str::is_empty) {
-        bail!("password must not be empty");
-    }
-
     let mut password_saved = false;
     if !args.no_save_password
         && let Some(password) = password.as_deref()
@@ -451,11 +450,11 @@ fn resolve_password(config_dir: &Path, config: &mut Config, account: &Account) -
     if let Ok(value) = env::var("EMAIL_PASSWORD")
         && !value.is_empty()
     {
-        return Ok(clean_password(&value, account.is_gmail()));
+        return require_password(&value, account.is_gmail());
     }
     match secrets::get_password(&account.email) {
         Ok(Some(password)) if !password.is_empty() => {
-            return Ok(clean_password(&password, account.is_gmail()));
+            return require_password(&password, account.is_gmail());
         }
         Ok(_) => {}
         Err(error) => {
@@ -473,10 +472,10 @@ fn resolve_password(config_dir: &Path, config: &mut Config, account: &Account) -
     if let Some(password) = account.password.as_deref()
         && !password.is_empty()
     {
-        return Ok(clean_password(password, account.is_gmail()));
+        return require_password(password, account.is_gmail());
     }
     if std::io::stdin().is_terminal() {
-        let password = clean_password(&prompt_password(&account.email)?, account.is_gmail());
+        let password = require_password(&prompt_password(&account.email)?, account.is_gmail())?;
         match secrets::store_password(&account.email, &password) {
             Ok(()) => {
                 if let Some(saved) = config.find_mut(&account.email) {
@@ -536,6 +535,14 @@ fn clean_password(value: &str, gmail: bool) -> String {
     } else {
         value.to_string()
     }
+}
+
+fn require_password(value: &str, gmail: bool) -> Result<String> {
+    let password = clean_password(value, gmail);
+    if password.is_empty() {
+        bail!("password must not be empty");
+    }
+    Ok(password)
 }
 
 fn remember_mailbox(config_dir: &Path, config: &mut Config, account: &Account, mailbox: &str) {
@@ -673,7 +680,8 @@ async fn read_message(
         // but never let them drive a terminal.
         if io::stdout().is_terminal() {
             let text = String::from_utf8_lossy(&bytes);
-            return write_stdout(render::sanitize_text(&text).as_bytes());
+            output::write(&render::sanitize_text(&text), mode)?;
+            return Ok(());
         }
         return write_stdout(&bytes);
     }
@@ -694,6 +702,9 @@ async fn read_message(
 }
 
 async fn send_message(account: &Account, password: Option<&str>, args: SendArgs) -> Result<()> {
+    if args.to.trim().is_empty() {
+        return Err(usage("at least one recipient is required"));
+    }
     validate_addresses(&args.to, "To")?;
     if let Some(cc) = args.cc.as_deref() {
         validate_addresses(cc, "Cc")?;
@@ -822,6 +833,10 @@ async fn forward_messages(
     args: ForwardArgs,
     inbox: String,
 ) -> Result<()> {
+    if args.to.trim().is_empty() {
+        return Err(usage("at least one recipient is required"));
+    }
+    validate_addresses(&args.to, "To")?;
     let mailbox = args
         .mailbox
         .or_else(|| account.last_mailbox.clone())
@@ -963,7 +978,7 @@ async fn folders(
         }
         Some(FolderCommand::List { format }) => {
             let folders = imap::folders(account, password).await?;
-            render::print_folders(&folders, format, mode)
+            render::print_folders(&folders, format.unwrap_or(args.format), mode)
         }
         Some(FolderCommand::Create { name }) => {
             imap::create_folder(account, password, &name).await?;
@@ -1548,14 +1563,14 @@ fn confirm_mailto(request: &MailtoRequest) -> Result<bool> {
     if !std::io::stdin().is_terminal() {
         bail!("refusing to send without --yes when stdin is not a terminal");
     }
-    eprintln!("To:      {}", request.to.trim());
+    eprintln!("To:      {}", terminal_line(request.to.trim()));
     if let Some(cc) = request.cc.as_deref().filter(|cc| !cc.trim().is_empty()) {
-        eprintln!("Cc:      {}", cc.trim());
+        eprintln!("Cc:      {}", terminal_line(cc.trim()));
     }
     if let Some(bcc) = request.bcc.as_deref().filter(|bcc| !bcc.trim().is_empty()) {
-        eprintln!("Bcc:     {}", bcc.trim());
+        eprintln!("Bcc:     {}", terminal_line(bcc.trim()));
     }
-    eprintln!("Subject: {}", request.subject.trim());
+    eprintln!("Subject: {}", terminal_line(request.subject.trim()));
     eprint!("Send this message? [y/N] ");
     std::io::stderr().flush()?;
     let mut input = String::new();
@@ -1564,6 +1579,19 @@ fn confirm_mailto(request: &MailtoRequest) -> Result<bool> {
         input.trim().to_ascii_lowercase().as_str(),
         "y" | "yes"
     ))
+}
+
+fn terminal_line(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect()
 }
 
 fn applications_dir() -> PathBuf {
@@ -1887,6 +1915,19 @@ mod tests {
     }
 
     #[test]
+    fn rejects_passwords_that_are_empty_after_cleaning() {
+        assert!(require_password("   \n", true).is_err());
+        assert_eq!(
+            require_password("abcd efgh ijkl mnop\n", true).unwrap(),
+            "abcdefghijklmnop"
+        );
+        assert_eq!(
+            require_password(" pass phrase \n", false).unwrap(),
+            " pass phrase "
+        );
+    }
+
+    #[test]
     fn all_mail_conflicts_with_an_explicit_mailbox() {
         use clap::Parser;
 
@@ -1903,6 +1944,72 @@ mod tests {
         assert!(Cli::try_parse_from(["email", "--no-pager", "--slow", "list"]).is_ok());
         assert!(Cli::try_parse_from(["email", "--slow", "list"]).is_ok());
         assert!(Cli::try_parse_from(["email", "list"]).is_ok());
+    }
+
+    #[test]
+    fn zero_uids_and_ports_are_rejected_as_usage_errors() {
+        use clap::Parser;
+
+        assert!(Cli::try_parse_from(["email", "read", "1"]).is_ok());
+        assert!(Cli::try_parse_from(["email", "read", "0"]).is_err());
+        assert!(Cli::try_parse_from(["email", "mark", "0", "--read"]).is_err());
+        assert!(Cli::try_parse_from(["email", "move", "0", "-t", "Archive"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "email",
+                "account",
+                "add",
+                "-e",
+                "a@example.com",
+                "--imap-port",
+                "0",
+            ])
+            .is_err()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "email",
+                "account",
+                "add",
+                "-e",
+                "a@example.com",
+                "--smtp-port",
+                "0",
+            ])
+            .is_err()
+        );
+    }
+
+    fn folder_format(cli: Cli) -> OutputFormat {
+        let Command::Folders(args) = cli.command else {
+            panic!("expected folders");
+        };
+        match args.command {
+            Some(FolderCommand::List { format }) => format.unwrap_or(args.format),
+            _ => panic!("expected folders list"),
+        }
+    }
+
+    #[test]
+    fn folder_format_works_before_and_after_the_list_subcommand() {
+        use clap::Parser;
+
+        assert_eq!(
+            folder_format(
+                Cli::try_parse_from(["email", "folders", "--format", "json", "list"]).unwrap()
+            ),
+            OutputFormat::Json
+        );
+        assert_eq!(
+            folder_format(
+                Cli::try_parse_from(["email", "folders", "list", "--format", "plain"]).unwrap()
+            ),
+            OutputFormat::Plain
+        );
+        assert_eq!(
+            folder_format(Cli::try_parse_from(["email", "folders", "list"]).unwrap()),
+            OutputFormat::Table
+        );
     }
 
     #[test]
@@ -1947,6 +2054,15 @@ mod tests {
         assert!(parse_mailto("https://example.com").is_err());
         assert!(parse_mailto("mailto:?subject=x").is_err());
         assert!(parse_mailto("mailto:a@b.com?subject=%zz").is_err());
+    }
+
+    #[test]
+    fn mailto_confirmation_strips_terminal_controls() {
+        assert_eq!(terminal_line("a\x1b[2Jb\nc"), "a [2Jb c");
+        assert_eq!(
+            terminal_line("Alice <alice@example.com>"),
+            "Alice <alice@example.com>"
+        );
     }
 
     #[test]

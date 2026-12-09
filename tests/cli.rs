@@ -70,3 +70,28 @@ fn no_pager_is_accepted() {
     assert!(!stderr.contains("unexpected argument"), "{stderr}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn send_without_a_recipient_exits_2() {
+    let dir = temp_dir("recipient");
+    let config = dir.join("email");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("config.toml"),
+        r#"
+[[accounts]]
+email = "alice@example.com"
+preset = "custom"
+imap = { host = "imap.example.com", port = 993, tls = "tls" }
+smtp = { host = "smtp.example.com", port = 465, tls = "tls" }
+"#,
+    )
+    .unwrap();
+    let out = email(
+        &["send", "-t", "", "-s", "Hi", "-b", "Body", "--dry-run"],
+        &dir,
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("at least one recipient"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

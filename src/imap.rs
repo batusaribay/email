@@ -111,7 +111,15 @@ pub async fn list_recent(
     let account = account.clone();
     let password = password.to_string();
     let mailbox = mailbox.to_string();
-    run_imap(account, password, move |session, _account| {
+    run_imap(account, password, move |session, account| {
+        let mailbox = if account.is_gmail()
+            && !mailbox.trim().is_empty()
+            && mailbox.eq_ignore_ascii_case(&account.mailboxes.all)
+        {
+            resolve_special(session, account, SpecialFolder::All).unwrap_or(mailbox)
+        } else {
+            mailbox
+        };
         let selected = session.select(&mailbox)?;
         let limit = limit.max(1) as usize;
 
@@ -129,12 +137,17 @@ pub async fn list_recent(
 
         let span = (limit as u32).saturating_add(32);
         let start = uid_next.saturating_sub(span).max(1);
-        let fetches = session.uid_fetch(&format!("{start}:*"), SUMMARY_FETCH)?;
         let parser = MessageParser::default();
-        let mut messages: Vec<MessageSummary> = fetches
-            .iter()
-            .filter_map(|fetch| summary_from_fetch(fetch, &mailbox, &parser))
-            .collect();
+        let mut messages = fetch_from(session, &mailbox, start, &parser)?;
+        if messages.len() < limit && start > 1 {
+            // UIDs grow monotonically but leave gaps when messages are
+            // expunged, so a fixed trailing window can miss the newest
+            // messages. Fall back to the full UID list only in that case.
+            let mut uids: Vec<Uid> = session.uid_search("ALL")?.into_iter().collect();
+            uids.sort_unstable();
+            let first = uids.len().saturating_sub(limit);
+            messages = fetch_summaries(session, &mailbox, &uids[first..])?;
+        }
         messages.sort_unstable_by_key(|message| std::cmp::Reverse(message.uid));
         messages.truncate(limit);
         Ok(SearchResult { mailbox, messages })
@@ -624,6 +637,19 @@ fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
     Ok(stream)
 }
 
+fn fetch_from(
+    session: &mut ImapSession,
+    mailbox: &str,
+    start: u32,
+    parser: &MessageParser,
+) -> Result<Vec<MessageSummary>> {
+    let fetches = session.uid_fetch(&format!("{start}:*"), SUMMARY_FETCH)?;
+    Ok(fetches
+        .iter()
+        .filter_map(|fetch| summary_from_fetch(fetch, mailbox, parser))
+        .collect())
+}
+
 fn fetch_summaries(
     session: &mut ImapSession,
     mailbox: &str,
@@ -856,7 +882,7 @@ fn format_address(address: &Address<'_>) -> String {
 fn format_local_datetime(timestamp: i64) -> String {
     Local
         .timestamp_opt(timestamp, 0)
-        .single()
+        .earliest()
         .map(|date| date.format("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_else(|| timestamp.to_string())
 }
@@ -981,7 +1007,7 @@ fn escape_quoted(value: &str) -> String {
 
 fn validate_imap_query(value: &str) -> Result<()> {
     if value.contains('\r') || value.contains('\n') {
-        bail!("IMAP query must be a single line");
+        return Err(crate::usage("IMAP query must be a single line"));
     }
     Ok(())
 }
@@ -996,7 +1022,7 @@ fn source_is_gmail_all_mail(
 
 fn validate_mailbox_name(value: &str) -> Result<()> {
     if value.trim().is_empty() {
-        bail!("mailbox name must not be empty");
+        return Err(crate::usage("mailbox name must not be empty"));
     }
     validate_imap_query(value)
 }
@@ -1182,6 +1208,12 @@ mod tests {
         assert!(parse_imap_date("32-Foo-0000").is_err());
         assert!(validate_mailbox_name("INBOX\r\nNOOP").is_err());
         assert!(validate_mailbox_name("").is_err());
+        assert!(
+            validate_mailbox_name("INBOX\r\nNOOP")
+                .unwrap_err()
+                .downcast_ref::<crate::UsageError>()
+                .is_some()
+        );
         assert_eq!(uid_set(&[3, 1, 2]), "3,1,2");
     }
 
@@ -1292,7 +1324,7 @@ mod tests {
         account
     }
 
-    fn start_mock_imap(full_message: bool) -> (u16, std::thread::JoinHandle<()>) {
+    fn start_mock_imap(full_message: bool, sparse: bool) -> (u16, std::thread::JoinHandle<()>) {
         use std::io::{BufRead, BufReader, Write};
         use std::net::TcpListener;
 
@@ -1322,13 +1354,14 @@ mod tests {
                 if upper.contains("LOGIN") {
                     write!(socket, "{tag} OK logged in\r\n").unwrap();
                 } else if upper.contains("SELECT") {
+                    let uid_next = if sparse { 1000 } else { 43 };
                     write!(
                         socket,
                         "* FLAGS (\\Answered \\Flagged \\Deleted \\Seen \\Draft)\r\n\
                          * 1 EXISTS\r\n\
                          * 0 RECENT\r\n\
                          * OK [UIDVALIDITY 1] valid\r\n\
-                         * OK [UIDNEXT 43] next\r\n\
+                         * OK [UIDNEXT {uid_next}] next\r\n\
                          * OK [PERMANENTFLAGS (\\Answered \\Flagged \\Deleted \\Seen \\Draft \\*)] permanent\r\n\
                          {tag} OK [READ-WRITE] selected\r\n"
                     )
@@ -1348,6 +1381,12 @@ mod tests {
                 } else if upper.contains("UID SEARCH") {
                     write!(socket, "* SEARCH 42\r\n{tag} OK search done\r\n").unwrap();
                 } else if upper.contains("UID FETCH") {
+                    let set = command.split_whitespace().nth(3).unwrap_or("");
+                    if sparse && set.ends_with(":*") {
+                        write!(socket, "{tag} OK fetch done\r\n").unwrap();
+                        socket.flush().unwrap();
+                        continue;
+                    }
                     let body = if full_message {
                         concat!(
                             "From: Alice <alice@example.com>\r\n",
@@ -1407,7 +1446,7 @@ mod tests {
 
     #[tokio::test]
     async fn lists_messages_against_a_mock_imap_server() {
-        let (port, server) = start_mock_imap(false);
+        let (port, server) = start_mock_imap(false, false);
         let account = mock_account(port);
         let result = search_messages(
             &account,
@@ -1430,8 +1469,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lists_recent_messages_when_the_uid_window_is_sparse() {
+        let (port, server) = start_mock_imap(false, true);
+        let account = mock_account(port);
+        let result = list_recent(&account, "secret", "INBOX", 10).await.unwrap();
+        server.join().unwrap();
+        assert_eq!(result.messages.len(), 1);
+        assert_eq!(result.messages[0].uid, 42);
+        assert_eq!(result.messages[0].subject, "Test");
+    }
+
+    #[tokio::test]
     async fn collects_forwarded_messages_and_attachments() {
-        let (port, server) = start_mock_imap(true);
+        let (port, server) = start_mock_imap(true, false);
         let account = mock_account(port);
         let messages = fetch_forward_messages(&account, "secret", "INBOX", &[42], false)
             .await
@@ -1446,7 +1496,7 @@ mod tests {
 
     #[tokio::test]
     async fn resolves_localized_gmail_all_mail() {
-        let (port, server) = start_mock_imap(false);
+        let (port, server) = start_mock_imap(false, false);
         let mut account = mock_account(port);
         account.preset = "gmail".to_string();
         account.mailboxes.all = "[Gmail]/All Mail".to_string();
@@ -1469,8 +1519,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lists_localized_gmail_all_mail() {
+        let (port, server) = start_mock_imap(false, false);
+        let mut account = mock_account(port);
+        account.preset = "gmail".to_string();
+        account.mailboxes.all = "[Gmail]/All Mail".to_string();
+        let result = list_recent(&account, "secret", "[Gmail]/All Mail", 10)
+            .await
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(result.mailbox, "[Gmail]/Tüm Postalar");
+        assert_eq!(result.messages.len(), 1);
+        assert_eq!(result.messages[0].mailbox, "[Gmail]/Tüm Postalar");
+    }
+
+    #[tokio::test]
     async fn reads_message_and_attachment_against_a_mock_imap_server() {
-        let (port, server) = start_mock_imap(true);
+        let (port, server) = start_mock_imap(true, false);
         let account = mock_account(port);
         let message = fetch_message(&account, "secret", "INBOX", 42, false)
             .await

@@ -177,7 +177,7 @@ pub struct AddAccountArgs {
     pub imap_host: Option<String>,
 
     /// IMAP server port.
-    #[arg(long, value_name = "PORT")]
+    #[arg(long, value_name = "PORT", value_parser = clap::value_parser!(u16).range(1..))]
     pub imap_port: Option<u16>,
 
     /// IMAP encryption mode.
@@ -189,7 +189,7 @@ pub struct AddAccountArgs {
     pub smtp_host: Option<String>,
 
     /// SMTP server port.
-    #[arg(long, value_name = "PORT")]
+    #[arg(long, value_name = "PORT", value_parser = clap::value_parser!(u16).range(1..))]
     pub smtp_port: Option<u16>,
 
     /// SMTP encryption mode.
@@ -326,6 +326,7 @@ pub struct SearchArgs {
 #[derive(Debug, Args, Clone)]
 pub struct ReadArgs {
     /// Message UID.
+    #[arg(value_parser = clap::value_parser!(u32).range(1..))]
     pub uid: u32,
 
     /// Mailbox containing the message (defaults to the last list/search mailbox, then INBOX).
@@ -403,6 +404,7 @@ pub struct SendArgs {
 #[derive(Debug, Args, Clone)]
 pub struct ReplyArgs {
     /// Message UID to reply to.
+    #[arg(value_parser = clap::value_parser!(u32).range(1..))]
     pub uid: u32,
 
     /// Mailbox containing the message (defaults to the last list/search mailbox, then INBOX).
@@ -449,7 +451,13 @@ pub struct ReplyArgs {
 #[derive(Debug, Args, Clone)]
 pub struct ForwardArgs {
     /// Message UIDs (space or comma separated).
-    #[arg(required = true, num_args = 1.., value_delimiter = ',', value_name = "UID")]
+    #[arg(
+        required = true,
+        num_args = 1..,
+        value_delimiter = ',',
+        value_name = "UID",
+        value_parser = clap::value_parser!(u32).range(1..)
+    )]
     pub uids: Vec<u32>,
 
     /// Recipient(s), comma separated.
@@ -492,6 +500,7 @@ pub struct ForwardArgs {
 #[derive(Debug, Args, Clone)]
 pub struct AttachmentsArgs {
     /// Message UID.
+    #[arg(value_parser = clap::value_parser!(u32).range(1..))]
     pub uid: u32,
 
     /// Mailbox containing the message (defaults to the last list/search mailbox, then INBOX).
@@ -506,6 +515,7 @@ pub struct AttachmentsArgs {
 #[derive(Debug, Args, Clone)]
 pub struct AttachmentArgs {
     /// Message UID.
+    #[arg(value_parser = clap::value_parser!(u32).range(1..))]
     pub uid: u32,
 
     /// Attachment number from `email attachments` (1-based).
@@ -538,8 +548,9 @@ pub struct FolderArgs {
 pub enum FolderCommand {
     /// List folders.
     List {
-        #[arg(long, value_enum, default_value_t = OutputFormat::Table)]
-        format: OutputFormat,
+        /// Output format.
+        #[arg(long, value_enum)]
+        format: Option<OutputFormat>,
     },
 
     /// Create a folder (Gmail: creates a label).
@@ -555,14 +566,20 @@ pub enum FolderCommand {
 #[derive(Debug, Args, Clone)]
 pub struct MoveArgs {
     /// Message UIDs (space or comma separated).
-    #[arg(required = true, num_args = 1.., value_delimiter = ',', value_name = "UID")]
+    #[arg(
+        required = true,
+        num_args = 1..,
+        value_delimiter = ',',
+        value_name = "UID",
+        value_parser = clap::value_parser!(u32).range(1..)
+    )]
     pub uids: Vec<u32>,
 
     /// Destination mailbox.
     #[arg(short = 't', long = "to", value_name = "MAILBOX")]
     pub target: String,
 
-    /// Source mailbox (defaults to INBOX).
+    /// Source mailbox (defaults to the last list/search mailbox, then INBOX).
     #[arg(short = 'm', long, value_name = "MAILBOX")]
     pub mailbox: Option<String>,
 }
@@ -570,10 +587,16 @@ pub struct MoveArgs {
 #[derive(Debug, Args, Clone)]
 pub struct IdsArgs {
     /// Message UIDs (space or comma separated).
-    #[arg(required = true, num_args = 1.., value_delimiter = ',', value_name = "UID")]
+    #[arg(
+        required = true,
+        num_args = 1..,
+        value_delimiter = ',',
+        value_name = "UID",
+        value_parser = clap::value_parser!(u32).range(1..)
+    )]
     pub uids: Vec<u32>,
 
-    /// Source mailbox (defaults to INBOX).
+    /// Source mailbox (defaults to the last list/search mailbox, then INBOX).
     #[arg(short = 'm', long, value_name = "MAILBOX")]
     pub mailbox: Option<String>,
 }
@@ -587,7 +610,13 @@ pub struct IdsArgs {
 ))]
 pub struct MarkArgs {
     /// Message UIDs (space or comma separated).
-    #[arg(required = true, num_args = 1.., value_delimiter = ',', value_name = "UID")]
+    #[arg(
+        required = true,
+        num_args = 1..,
+        value_delimiter = ',',
+        value_name = "UID",
+        value_parser = clap::value_parser!(u32).range(1..)
+    )]
     pub uids: Vec<u32>,
 
     /// Source mailbox (defaults to the last list/search mailbox, then INBOX).

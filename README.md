@@ -87,7 +87,7 @@ email send --to alice@example.com -s 'Hello' --editor
 `~/.config/email/config.toml`
 
 ```toml
-# Set to false to keep message bodies on one line.
+# Set to false to leave message bodies unwrapped.
 # wrap = false
 
 [[accounts]]
